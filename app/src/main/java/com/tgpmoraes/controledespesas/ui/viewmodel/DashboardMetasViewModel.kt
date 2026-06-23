@@ -7,6 +7,8 @@ import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
 import androidx.compose.runtime.State
 import com.tgpmoraes.controledespesas.data.model.Classificacao
+import com.tgpmoraes.controledespesas.data.model.ConsolidadoFonte
+import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.model.Fonte
 
 
@@ -54,7 +56,7 @@ class DashboardMetasViewModel : ViewModel() {
             ciclosPorFonte.values.maxOfOrNull { it.second }
         ).filterNotNull().maxOrNull()!!
 
-        repository.buscarDespesasDoPeriodo(inicioBusca, fimBusca) { despesas ->
+        repository.buscarDespesasDoPeriodo(inicioBusca, fimBusca, null) { despesas ->
 
             val despesasValidas = despesas.filter { despesa ->
                 val fonte = fontes.find { it.id == despesa.fonteId }

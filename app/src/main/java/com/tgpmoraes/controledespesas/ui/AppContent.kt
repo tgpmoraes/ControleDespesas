@@ -2,8 +2,11 @@ package com.tgpmoraes.controledespesas.ui
 
 import androidx.compose.runtime.*
 import com.tgpmoraes.controledespesas.data.model.Despesa
+import com.tgpmoraes.controledespesas.data.repository.FonteRepository
 import com.tgpmoraes.controledespesas.ui.screen.CadastroDespesaScreen
+import com.tgpmoraes.controledespesas.ui.screen.ConsolidadoFontesScreen
 import com.tgpmoraes.controledespesas.ui.screen.DashboardMetasScreen
+import com.tgpmoraes.controledespesas.ui.screen.ListaDespesasFonteScreen
 import com.tgpmoraes.controledespesas.ui.screen.ListaDespesasScreen
 import java.util.Calendar
 
@@ -11,18 +14,29 @@ import java.util.Calendar
 fun AppContent() {
     var telaAtual by remember { mutableStateOf("dashboard") }
     var despesaSelecionada by remember { mutableStateOf<Despesa?>(null) }
+    var classificacaoSelecionada by remember { mutableStateOf<String?>(null) }
+
 
     // 🗓️ estado global do período selecionado
     var mesSelecionado by remember { mutableStateOf(Calendar.getInstance().get(Calendar.MONTH) + 1) }
     var anoSelecionado by remember { mutableStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
 
+    var fonteSelecionadaId by remember { mutableStateOf<String?>(null) }
+    var diaInicioCicloSelecionado by remember { mutableStateOf<Int?>(null) }
+
     when (telaAtual) {
         "dashboard" -> DashboardMetasScreen(
             onNovaDespesa = { telaAtual = "cadastro" },
-            onVerLista = { ano, mes ->
+            onVerLista = { ano, mes, classificacao ->
                 anoSelecionado = ano
                 mesSelecionado = mes
+                classificacaoSelecionada = classificacao
                 telaAtual = "lista"
+            },
+            onVerConsolidado = { ano, mes ->
+                anoSelecionado = ano
+                mesSelecionado = mes
+                telaAtual = "consolidado"
             }
         )
 
@@ -34,12 +48,40 @@ fun AppContent() {
             }
         )
         "lista" -> ListaDespesasScreen(
+            ano = anoSelecionado,
+            mes = mesSelecionado,
+            classificacaoFiltro = classificacaoSelecionada,
             onEditar = { despesa ->
                 despesaSelecionada = despesa
                 telaAtual = "cadastro"
             },
-            onVoltar = { telaAtual = "dashboard" }
-
+            onVoltar = {
+                classificacaoSelecionada = null
+                telaAtual = "dashboard"
+            }
         )
+        "consolidado" -> ConsolidadoFontesScreen(
+            ano = anoSelecionado,
+            mes = mesSelecionado,
+            onVoltar = { telaAtual = "dashboard" },
+            onVerDespesasFonte = { ano, mes, fonteId ->
+
+                anoSelecionado = ano
+                mesSelecionado = mes
+                fonteSelecionadaId = fonteId
+
+                telaAtual = "listaFonte"
+            }
+        )
+
+        "listaFonte" -> ListaDespesasFonteScreen(
+            ano = anoSelecionado,
+            mes = mesSelecionado,
+            fonteId = fonteSelecionadaId,
+            onVoltar = {
+                telaAtual = "consolidado"
+            }
+        )
+
     }
 }

@@ -30,6 +30,9 @@ import java.util.Calendar
 
 @Composable
 fun ListaDespesasScreen(
+    ano: Int,
+    mes: Int,
+    classificacaoFiltro: String?,
     onEditar: (Despesa) -> Unit,
     onVoltar: () -> Unit,
     viewModel: ListaDespesasViewModel = viewModel()
@@ -42,10 +45,11 @@ fun ListaDespesasScreen(
     var anoSelecionado by remember { mutableStateOf(hoje.get(Calendar.YEAR)) }
 
     // 🔄 carrega sempre que mês ou ano mudar
-    LaunchedEffect(mesSelecionado, anoSelecionado) {
+    LaunchedEffect(mesSelecionado, anoSelecionado, classificacaoFiltro) {
         viewModel.carregarDespesasDoMes(
             ano = anoSelecionado,
-            mes = mesSelecionado + 1
+            mes = mesSelecionado + 1,
+            classificacaoFiltro = classificacaoFiltro
         )
     }
 

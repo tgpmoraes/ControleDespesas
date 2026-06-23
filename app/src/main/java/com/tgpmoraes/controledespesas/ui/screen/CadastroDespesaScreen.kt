@@ -13,6 +13,10 @@ import com.tgpmoraes.controledespesas.data.model.Classificacao
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.ui.viewmodel.DespesaViewModel
+import java.util.Calendar
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -26,7 +30,23 @@ fun CadastroDespesaScreen(
     var valor by remember { mutableStateOf("") }
     var parcelado by remember { mutableStateOf(false) }
     var numeroParcelas by remember { mutableStateOf("1") }
+    val hojeMillis = remember {
+        Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
 
+    var dataSelecionadaMillis by remember {
+        mutableStateOf(
+            if (despesaParaEdicao != null && despesaParaEdicao.data != 0L)
+                despesaParaEdicao.data
+            else
+                hojeMillis
+        )
+    }
     LaunchedEffect(despesaParaEdicao) {
         despesaParaEdicao?.let {
             descricao = it.descricao
@@ -192,6 +212,56 @@ fun CadastroDespesaScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        var showDatePicker by remember { mutableStateOf(false) }
+
+        Button(
+            onClick = { showDatePicker = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+            Text("Data: ${formatter.format(Date(dataSelecionadaMillis))}")
+        }
+
+        if (showDatePicker) {
+
+            val datePickerState = rememberDatePickerState(
+                initialSelectedDateMillis = dataSelecionadaMillis
+            )
+
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            datePickerState.selectedDateMillis?.let { millis ->
+
+                                val cal = Calendar.getInstance()
+                                cal.timeInMillis = millis
+
+                                // 🔹 normaliza para 00:00
+                                cal.set(Calendar.HOUR_OF_DAY, 0)
+                                cal.set(Calendar.MINUTE, 0)
+                                cal.set(Calendar.SECOND, 0)
+                                cal.set(Calendar.MILLISECOND, 0)
+
+                                dataSelecionadaMillis = cal.timeInMillis
+                            }
+
+                            showDatePicker = false
+                        }
+                    ) { Text("OK") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showDatePicker = false }
+                    ) { Text("Cancelar") }
+                }
+            ) {
+                DatePicker(state = datePickerState)
+            }
+        }
 
         Button(
             onClick = {
@@ -202,7 +272,8 @@ fun CadastroDespesaScreen(
                             descricao = descricao,
                             valor = valor.toDoubleOrNull() ?: 0.0,
                             classificacao = classificacaoSelecionada,
-                            fonte = fonteSelecionada
+                            fonte = fonteSelecionada,
+                            data = dataSelecionadaMillis
                         )
                     }
 
@@ -211,7 +282,8 @@ fun CadastroDespesaScreen(
                             descricao = descricao,
                             valor = valor.toDoubleOrNull() ?: 0.0,
                             classificacao = classificacaoSelecionada,
-                            fonte = fonteSelecionada
+                            fonte = fonteSelecionada,
+                            dataBaseMillis = dataSelecionadaMillis
                         )
                     }
 
@@ -223,7 +295,8 @@ fun CadastroDespesaScreen(
                                 numeroParcelas.toIntOrNull() ?: 1
                             else 1,
                             classificacao = classificacaoSelecionada,
-                            fonte = fonteSelecionada
+                            fonte = fonteSelecionada,
+                            dataBaseMillis = dataSelecionadaMillis
                         )
                     }
                 }

@@ -1,5 +1,6 @@
 package com.tgpmoraes.controledespesas.ui.screen
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -38,7 +41,8 @@ import java.util.Locale
 @Composable
 fun DashboardMetasScreen(
     onNovaDespesa: () -> Unit,
-    onVerLista: (ano: Int, mes: Int) -> Unit,
+    onVerLista: (ano: Int, mes: Int, classificacao: String?) -> Unit,
+    onVerConsolidado: (ano: Int, mes: Int) -> Unit,
     viewModel: DashboardMetasViewModel = viewModel()
 ) {
 
@@ -71,17 +75,49 @@ fun DashboardMetasScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Text(
-            text = "Resumo Mensal",
-            style = MaterialTheme.typography.headlineMedium
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Resumo Mensal",
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            IconButton(
+                onClick = {
+                    onVerConsolidado(
+                        anoSelecionado,
+                        mesSelecionado + 1
+                    )
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PieChart,
+                    contentDescription = "Consolidado por fontes"
+                )
+            }
+        }
+
 
         Spacer(modifier = Modifier.height(16.dp))
 
         LazyColumn(modifier = Modifier.weight(1f)) {
             items(metas) { meta ->
-                MetaCard(meta)
+                MetaCard(
+                    meta = meta,
+                    onClick = { classificacao ->
+                        onVerLista(
+                            anoSelecionado,
+                            mesSelecionado,
+                            classificacao
+                        )
+                    }
+                )
             }
+
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -97,7 +133,7 @@ fun DashboardMetasScreen(
 
         Button(
             onClick = {
-                onVerLista(anoSelecionado, mesSelecionado + 1)
+                onVerLista(anoSelecionado, mesSelecionado, null)
             },
             modifier = Modifier.fillMaxWidth()
         ) {

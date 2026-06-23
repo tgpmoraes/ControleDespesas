@@ -2,6 +2,7 @@ package com.tgpmoraes.controledespesas.data.repository
 
 import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.tgpmoraes.controledespesas.data.model.Classificacao
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.model.DespesaRecorrente
@@ -74,11 +75,24 @@ class DespesaRepository {
     fun buscarDespesasDoPeriodo(
         inicio: Long,
         fim: Long,
+        fonteId: String?,
+        classificacaoNome: String? = null,
         callback: (List<Despesa>) -> Unit
     ) {
-        db.collection("despesas")
+
+        var query: Query = db.collection("despesas")
             .whereGreaterThanOrEqualTo("data", inicio)
             .whereLessThan("data", fim)
+
+        if (fonteId != null) {
+            query = query.whereEqualTo("fonteId", fonteId)
+        }
+
+        if (classificacaoNome != null) {
+            query = query.whereEqualTo("classificacaoNome", classificacaoNome)
+        }
+
+        query
             .orderBy("data")
             .get()
             .addOnSuccessListener { snapshot ->
@@ -101,6 +115,7 @@ class DespesaRepository {
                 callback(despesas)
             }
     }
+
 
     fun excluirDespesa(id: String) {
         FirebaseFirestore.getInstance()

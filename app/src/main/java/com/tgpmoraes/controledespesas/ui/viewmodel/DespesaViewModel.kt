@@ -34,17 +34,27 @@ class DespesaViewModel : ViewModel() {
         valor: Double,
         parcelas: Int,
         classificacao: Classificacao?,
-        fonte: Fonte?
+        fonte: Fonte?,
+        dataBaseMillis: Long
     ) {
+
         val valorParcela =
             if (parcelas > 1) valor / parcelas else valor
 
-        // Data base = agora
-        val dataBase = ZonedDateTime.now(ZoneId.systemDefault())
+        val zone = ZoneId.systemDefault()
+
+        val dataBase = Instant
+            .ofEpochMilli(dataBaseMillis)
+            .atZone(zone)
 
         for (i in 0 until parcelas) {
+
             val dataParcela = dataBase
                 .plusMonths(i.toLong())
+                .withHour(0)
+                .withMinute(0)
+                .withSecond(0)
+                .withNano(0)
                 .toInstant()
                 .toEpochMilli()
 
@@ -68,7 +78,8 @@ class DespesaViewModel : ViewModel() {
         descricao: String,
         valor: Double,
         classificacao: Classificacao?,
-        fonte: Fonte?
+        fonte: Fonte?,
+        data: Long
     ) {
         repository.atualizarDespesa(
             id,
@@ -77,7 +88,8 @@ class DespesaViewModel : ViewModel() {
                 "valor" to valor,
                 "classificacaoId" to classificacao?.id,
                 "classificacaoNome" to classificacao?.nome,
-                "fonteId" to fonte?.id
+                "fonteId" to fonte?.id,
+                "data" to data
             )
         )
     }
@@ -86,8 +98,10 @@ class DespesaViewModel : ViewModel() {
         descricao: String,
         valor: Double,
         classificacao: Classificacao?,
-        fonte: Fonte?
+        fonte: Fonte?,
+        dataBaseMillis: Long
     ) {
+
         val recorrenteId =
             FirebaseFirestore.getInstance()
                 .collection("despesas_recorrentes")
@@ -113,21 +127,11 @@ class DespesaViewModel : ViewModel() {
             classificacaoId = classificacao?.id,
             classificacaoNome = classificacao?.nome,
             fonteId = fonte?.id,
-            data = System.currentTimeMillis(),
+            data = dataBaseMillis,
             recorrenteId = recorrenteId
         )
 
         repository.salvarDespesa(despesaMesAtual)
-    }
-
-    init {
-        repository.buscarClassificacoes {
-            _classificacoes.value = it
-        }
-
-        repository.buscarFontes {
-            _fontes.value = it
-        }
     }
 
 }

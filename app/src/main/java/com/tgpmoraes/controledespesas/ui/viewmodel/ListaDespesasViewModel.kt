@@ -29,7 +29,12 @@ class ListaDespesasViewModel : ViewModel() {
         }
     }
 
-    fun carregarDespesasDoMes(ano: Int, mes: Int) {
+    fun carregarDespesasDoMes(
+        ano: Int,
+        mes: Int,
+        classificacaoFiltro: String? = null
+    ) {
+        Log.d("FILTRO", "Filtro recebido: $classificacaoFiltro")
 
         // 📅 período do mês (débito)
         val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
@@ -56,9 +61,16 @@ class ListaDespesasViewModel : ViewModel() {
             ciclosPorFonte.values.maxOfOrNull { it.second }
         ).filterNotNull().maxOrNull()!!
 
-        repository.buscarDespesasDoPeriodo(inicioAtual, fimAtual) { despesas ->
+        repository.buscarDespesasDoPeriodo(
+            inicio = inicioAtual,
+            fim = fimAtual,
+            null,
+            classificacaoNome = classificacaoFiltro
+        ) { despesas ->
+
 
             val despesasValidas = despesas.filter { despesa ->
+
                 val fonte = fontes.find { it.id == despesa.fonteId }
 
                 when (fonte?.diaInicioCiclo) {
@@ -66,6 +78,7 @@ class ListaDespesasViewModel : ViewModel() {
                     else -> {
                         val (inicio, fim) =
                             ciclosPorFonte[fonte.id] ?: return@filter false
+
                         despesa.data >= inicio && despesa.data < fim
                     }
                 }
@@ -73,6 +86,7 @@ class ListaDespesasViewModel : ViewModel() {
 
             _despesas.value = despesasValidas
         }
+
     }
 
     fun excluirDespesa(despesa: Despesa) {
@@ -85,7 +99,7 @@ class ListaDespesasViewModel : ViewModel() {
         repository.excluirDespesa(despesa.id)
 
         // 🔄 recarrega lista com mesmo período
-        repository.buscarDespesasDoPeriodo(inicioAtual, fimAtual) { despesas ->
+        repository.buscarDespesasDoPeriodo(inicioAtual, fimAtual, null) { despesas ->
             _despesas.value = despesas
         }
     }

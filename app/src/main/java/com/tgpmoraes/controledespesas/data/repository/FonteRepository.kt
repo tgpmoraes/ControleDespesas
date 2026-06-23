@@ -18,4 +18,38 @@ class FonteRepository {
                 onResult(lista)
             }
     }
+    fun buscarFontePorId(
+        fonteId: String?,
+        callback: (Fonte?) -> Unit
+    ) {
+
+        if (fonteId == null) {
+            callback(null)
+            return
+        }
+
+        db.collection("fontes")
+            .document(fonteId)
+            .get()
+            .addOnSuccessListener { document ->
+
+                if (document.exists()) {
+
+                    val fonte = Fonte(
+                        id = document.id,
+                        nome = document.getString("nome") ?: "",
+                        diaInicioCiclo = document.getLong("diaInicioCiclo")?.toInt()
+                    )
+
+                    callback(fonte)
+
+                } else {
+                    callback(null)
+                }
+            }
+            .addOnFailureListener {
+                callback(null)
+            }
+    }
+
 }

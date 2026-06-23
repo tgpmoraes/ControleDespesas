@@ -1,5 +1,6 @@
 package com.tgpmoraes.controledespesas.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -8,9 +9,11 @@ import androidx.compose.ui.unit.dp
 import com.tgpmoraes.controledespesas.data.model.MetaResumo
 
 @Composable
-fun MetaCard(meta: MetaResumo) {
+fun MetaCard(
+    meta: MetaResumo,
+    onClick: (String) -> Unit
+) {
     val percentual = meta.percentual.toFloat()
-
     val progressoNormalizado = percentual.coerceAtMost(1f)
 
     val corProgresso = if (percentual > 1f) {
@@ -22,7 +25,10 @@ fun MetaCard(meta: MetaResumo) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 8.dp)
+            .clickable {
+                onClick(meta.classificacaoNome)
+            },
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -59,4 +65,5 @@ fun MetaCard(meta: MetaResumo) {
         }
     }
 }
+
 
