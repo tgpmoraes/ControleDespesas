@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.tgpmoraes.controledespesas.domain.util.MesRef
 
 class PainelMetasTest {
 
@@ -120,5 +121,42 @@ class PainelMetasTest {
             PainelMetas.escolherDisponivel(TipoMes.FUTURO, it, null, null)
         }
         assertEquals(PainelMetas.AVISO_PREVISTO, metas.single().avisoSaldo)
+    }
+
+    // --- Meta vigente e crédito das receitas ---
+
+    private val tributos = Classificacao(
+        id = "t", nome = "Tributos", metaMensal = 100.0,
+        ajustesMeta = listOf(com.tgpmoraes.controledespesas.data.model.AjusteMeta("2027-01", 150.0))
+    )
+
+    @Test
+    fun mesAtualSomaOCreditoDasReceitas() {
+        val d = PainelMetas.escolherDisponivel(
+            TipoMes.ATUAL, tributos, 320.0, null, MesRef(2026, 12), 1250.35
+        )
+        assertEquals(Disponivel(1570.35), d)
+    }
+
+    @Test
+    fun mesPassadoSomaOCreditoDoRegistro() {
+        val d = PainelMetas.escolherDisponivel(
+            TipoMes.PASSADO, tributos, null, 200.0, MesRef(2026, 11), 40.0
+        )
+        assertEquals(Disponivel(240.0), d)
+    }
+
+    @Test
+    fun mesFuturoUsaAMetaVigente() {
+        val d = PainelMetas.escolherDisponivel(TipoMes.FUTURO, tributos, null, null, MesRef(2027, 2))
+        assertEquals(Disponivel(150.0, PainelMetas.AVISO_PREVISTO), d)
+    }
+
+    @Test
+    fun resumoMostraAMetaVigenteDoMes() {
+        val metas = PainelMetas.montarMetas(listOf(tributos), emptyList(), MesRef(2027, 1)) {
+            Disponivel(0.0)
+        }
+        assertEquals(150.0, metas.single().metaMensal, 0.0)
     }
 }

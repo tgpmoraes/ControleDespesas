@@ -33,11 +33,7 @@ class DespesaRepository {
                 }
 
                 val lista = snapshot?.documents?.map {
-                    Classificacao(
-                        id = it.id,
-                        nome = it.getString("nome") ?: "",
-                        metaMensal = it.getDouble("metaMensal") ?: 0.0
-                    )
+                    Conversores.classificacao(it.id, it.data.orEmpty())
                 } ?: emptyList()
 
                 Log.d("Firestore", "Recebidas ${lista.size} classificações")

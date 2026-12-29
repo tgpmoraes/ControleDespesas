@@ -7,10 +7,16 @@
  * meta desse mês incluída (é assim que o painel do app compara totalGasto
  * com saldoDisponivel). Portanto, fechar o mês M significa:
  *
- *   saldoFinal = saldoInicial(M) - gasto(M) + metaCreditada
+ *   saldoFinal = saldoInicial(M) - gasto(M) + creditoReceitas(M)
+ *                + metaCreditada
  *
- * metaCreditada é a metaMensal vigente no momento do fechamento e se
- * refere ao mês M+1. O saldoFinal de M é o saldoInicial de M+1.
+ * metaCreditada é a meta vigente em M+1 (veja metaVigente) e se refere ao
+ * mês M+1. creditoReceitas(M) é a soma de valorTributos das receitas de M
+ * cuja classificacaoTributosId é a classificação (a provisão de tributos).
+ * O saldoFinal de M é o saldoInicial de M+1.
+ *
+ * Durante o mês, o disponível no app é conta_corrente.saldo mais o
+ * creditoReceitas do mês em aberto, ainda não incorporado ao saldo.
  *
  * HISTÓRICO
  * Cada fechamento grava um documento por classificação e mês na coleção
@@ -46,6 +52,22 @@ export interface DespesaFechamento {
 export interface ClassificacaoFechamento {
   id: string;
   metaMensal: unknown;
+  /** Lista de {aPartirDe: "AAAA-MM", valor}; ausente = sem ajustes. */
+  ajustesMeta?: unknown;
+}
+
+/** Receita como lida do Firestore (só os campos usados no fechamento). */
+export interface ReceitaFechamento {
+  id: string;
+  data: unknown;
+  valorTributos: unknown;
+  classificacaoTributosId: unknown;
+}
+
+export interface CreditosReceitas {
+  /** Soma de valorTributos por classificacaoTributosId. */
+  porClassificacao: Map<string, number>;
+  avisos: string[];
 }
 
 export interface ContaCorrente {
@@ -60,6 +82,8 @@ export interface RegistroFechamento {
   saldoInicial: number;
   gasto: number;
   metaCreditada: number;
+  /** Ausente nos registros antigos, que valem 0. */
+  creditoReceitas: number;
   saldoFinal: number;
   fechadoEm: number;
   reprocessadoEm?: number;
@@ -104,6 +128,11 @@ export interface EntradaFechamento {
   /** Se existe qualquer registro em "fechamentos", de qualquer mês. */
   existeAlgumRegistro: boolean;
   gastos: ResumoGastos;
+  /**
+   * Crédito das receitas de M por classificação (somarCreditosReceitas).
+   * Ausente = nenhum crédito.
+   */
+  creditosReceitas?: Map<string, number>;
 }
 
 export interface PlanoFechamento {
@@ -224,6 +253,142 @@ export function idFechamento(
   mes: number
 ): string {
   return `${classificacaoId}_${ano}_${String(mes).padStart(2, "0")}`;
+}
+
+/**
+ * Valida os campos de um documento de "fechamentos". O creditoReceitas
+ * ausente (registros anteriores às receitas) vale 0.
+ * @param {string} id - Id do documento, para a mensagem de erro
+ * @param {Record<string, unknown>} d - Dados do documento
+ * @return {RegistroFechamento} Registro validado
+ */
+export function lerRegistroFechamento(
+  id: string,
+  d: Record<string, unknown>
+): RegistroFechamento {
+  const numero = (campo: string, padrao?: number): number => {
+    const valor = d[campo] ?? padrao;
+    if (!ehNumero(valor)) {
+      throw new ErroFechamento(
+        "failed-precondition",
+        `Registro fechamentos/${id} com o campo '${campo}' inválido. ` +
+        "Corrija o documento antes de reprocessar."
+      );
+    }
+    return valor;
+  };
+
+  const registro: RegistroFechamento = {
+    classificacaoId: String(d.classificacaoId ?? ""),
+    ano: numero("ano"),
+    mes: numero("mes"),
+    saldoInicial: numero("saldoInicial"),
+    gasto: numero("gasto"),
+    metaCreditada: numero("metaCreditada"),
+    creditoReceitas: numero("creditoReceitas", 0),
+    saldoFinal: numero("saldoFinal"),
+    fechadoEm: numero("fechadoEm"),
+  };
+  if (ehNumero(d.reprocessadoEm)) {
+    registro.reprocessadoEm = d.reprocessadoEm;
+  }
+  return registro;
+}
+
+// ---------------------------------------------------------------------
+// Meta vigente
+// ---------------------------------------------------------------------
+
+const FORMATO_MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+/**
+ * Lê um mês no formato "AAAA-MM".
+ * @param {unknown} texto - Valor lido do Firestore
+ * @return {MesAno | null} Mês, ou null se o formato for inválido
+ */
+export function lerMes(texto: unknown): MesAno | null {
+  if (typeof texto !== "string") return null;
+  const m = FORMATO_MES.exec(texto.trim());
+  return m ? {ano: Number(m[1]), mes: Number(m[2])} : null;
+}
+
+/**
+ * Meta que vale em um mês: o valor do ajuste com o maior aPartirDe menor
+ * ou igual ao mês; sem ajuste aplicável, a metaMensal. Ajustes com mês ou
+ * valor inválido são ignorados. Mesma regra de MetaVigente.kt no app.
+ * @param {unknown} metaMensal - classificacoes.metaMensal
+ * @param {unknown} ajustesMeta - classificacoes.ajustesMeta
+ * @param {MesAno} mes - Mês de referência
+ * @return {unknown} Valor da meta (pode ser inválido, se metaMensal for)
+ */
+export function metaVigente(
+  metaMensal: unknown,
+  ajustesMeta: unknown,
+  mes: MesAno
+): unknown {
+  if (!Array.isArray(ajustesMeta)) return metaMensal;
+
+  let escolhido: {mes: MesAno; valor: number} | null = null;
+  for (const ajuste of ajustesMeta) {
+    const inicio = lerMes(ajuste?.aPartirDe);
+    const valor = ajuste?.valor;
+    if (!inicio || !ehNumero(valor) || valor < 0) continue;
+    if (compararMes(inicio, mes) > 0) continue;
+    if (!escolhido || compararMes(inicio, escolhido.mes) >= 0) {
+      escolhido = {mes: inicio, valor};
+    }
+  }
+  return escolhido ? escolhido.valor : metaMensal;
+}
+
+/**
+ * Soma, por classificação de tributos, o valorTributos das receitas cuja
+ * data cai no mês civil informado (no fuso de Brasília).
+ * @param {ReceitaFechamento[]} receitas - Receitas de um intervalo que
+ *   contém o mês (as de fora são ignoradas)
+ * @param {MesAno} mes - Mês do fechamento
+ * @param {string} fuso - Fuso IANA
+ * @return {CreditosReceitas} Créditos por classificação e avisos
+ */
+export function somarCreditosReceitas(
+  receitas: ReceitaFechamento[],
+  mes: MesAno,
+  fuso: string = FUSO_PADRAO
+): CreditosReceitas {
+  const porClassificacao = new Map<string, number>();
+  const avisos: string[] = [];
+
+  for (const receita of receitas) {
+    if (!ehNumero(receita.data)) {
+      avisos.push(`Receita ${receita.id} sem data válida: ignorada.`);
+      continue;
+    }
+    if (compararMes(mesNoFuso(receita.data, fuso), mes) !== 0) continue;
+
+    const id = receita.classificacaoTributosId;
+    const valor = receita.valorTributos;
+    if (typeof id !== "string" || id === "") {
+      if (ehNumero(valor) && valor !== 0) {
+        avisos.push(
+          `Receita ${receita.id} com tributos e sem ` +
+          "classificacaoTributosId: crédito ignorado."
+        );
+      }
+      continue;
+    }
+    if (!ehNumero(valor)) {
+      avisos.push(
+        `Receita ${receita.id} com valorTributos inválido: contada como 0.`
+      );
+      continue;
+    }
+    porClassificacao.set(id, (porClassificacao.get(id) ?? 0) + valor);
+  }
+
+  for (const [id, total] of porClassificacao) {
+    porClassificacao.set(id, arredondar(total));
+  }
+  return {porClassificacao, avisos};
 }
 
 // ---------------------------------------------------------------------
@@ -427,6 +592,16 @@ export function planejarFechamento(e: EntradaFechamento): PlanoFechamento {
     );
   }
 
+  const creditos = e.creditosReceitas ?? new Map<string, number>();
+  for (const [id, valor] of creditos) {
+    if (!idsClassificacoes.has(id) && valor !== 0) {
+      avisos.push(
+        `Crédito de receitas de R$ ${valor} para a classificação ${id}, ` +
+        "que não existe: não entra em nenhum saldo."
+      );
+    }
+  }
+
   const registrosDoMes = e.registros.filter(
     (r) => compararMes(r, alvo) === 0
   );
@@ -468,15 +643,21 @@ function planejarReprocessamento(
     }
 
     const gasto = arredondar(e.gastos.porClassificacao.get(id)?.total ?? 0);
+    const creditoReceitas = arredondar(
+      e.creditosReceitas?.get(id) ?? 0
+    );
     const saldoFinal = arredondar(
-      atual.saldoInicial - gasto + atual.metaCreditada
+      atual.saldoInicial - gasto + creditoReceitas + atual.metaCreditada
     );
     const delta = arredondar(saldoFinal - atual.saldoFinal);
 
-    registros.push({...atual, gasto, saldoFinal, reprocessadoEm: e.agora});
+    registros.push({
+      ...atual, gasto, creditoReceitas, saldoFinal, reprocessadoEm: e.agora,
+    });
 
     detalhes.push(
       `Classificação ${id}: gasto ${atual.gasto} -> ${gasto} | ` +
+      `crédito de receitas ${atual.creditoReceitas} -> ${creditoReceitas} | ` +
       `saldo final ${atual.saldoFinal} -> ${saldoFinal} | delta=${delta}`
     );
 
@@ -546,33 +727,43 @@ function planejarPrimeiroFechamento(
   const detalhes: string[] = [];
   const avisos = base.avisos;
 
+  const seguinte = mesSeguinte(alvo);
+
   for (const classificacao of e.classificacoes) {
     const id = classificacao.id;
 
-    let meta = 0;
-    if (ehNumero(classificacao.metaMensal) && classificacao.metaMensal >= 0) {
-      meta = classificacao.metaMensal;
-    } else {
-      avisos.push(
-        `Classificação ${id} com metaMensal ausente ou inválida ` +
-        `(${String(classificacao.metaMensal)}): usando 0.`
-      );
-    }
+    // A meta creditada agora é a que vale no mês que começa (M+1).
+    const meta = metaValida(
+      metaVigente(classificacao.metaMensal, classificacao.ajustesMeta,
+        seguinte),
+      id, avisos
+    );
 
     const saldoConta = e.contas.get(id)?.saldo;
     let saldoInicial: number;
     if (ehNumero(saldoConta)) {
       saldoInicial = saldoConta;
     } else {
-      saldoInicial = meta;
+      // Sem saldo, assume que M começou só com a meta que valia em M.
+      saldoInicial = metaValida(
+        metaVigente(classificacao.metaMensal, classificacao.ajustesMeta,
+          alvo),
+        id, []
+      );
       avisos.push(
         `Classificação ${id} sem saldo em conta_corrente: ` +
-        `usando a metaMensal (${meta}) como saldo inicial.`
+        `usando a meta de ${formatarMes(alvo)} (${saldoInicial}) ` +
+        "como saldo inicial."
       );
     }
 
     const gasto = arredondar(e.gastos.porClassificacao.get(id)?.total ?? 0);
-    const saldoFinal = arredondar(saldoInicial - gasto + meta);
+    const creditoReceitas = arredondar(
+      e.creditosReceitas?.get(id) ?? 0
+    );
+    const saldoFinal = arredondar(
+      saldoInicial - gasto + creditoReceitas + meta
+    );
 
     registros.push({
       classificacaoId: id,
@@ -581,6 +772,7 @@ function planejarPrimeiroFechamento(
       saldoInicial,
       gasto,
       metaCreditada: meta,
+      creditoReceitas,
       saldoFinal,
       fechadoEm: e.agora,
     });
@@ -592,7 +784,8 @@ function planejarPrimeiroFechamento(
 
     detalhes.push(
       `Classificação ${id}: saldo inicial=${saldoInicial} | ` +
-      `gasto=${gasto} | meta creditada=${meta} | saldo final=${saldoFinal}`
+      `gasto=${gasto} | crédito de receitas=${creditoReceitas} | ` +
+      `meta creditada=${meta} | saldo final=${saldoFinal}`
     );
   }
 
@@ -604,6 +797,22 @@ function planejarPrimeiroFechamento(
     avisos,
     detalhes,
   };
+}
+
+/**
+ * Valida a meta: ausente, não numérica ou negativa vale 0, com aviso.
+ * @param {unknown} meta - Meta vigente lida
+ * @param {string} id - Classificação, para a mensagem
+ * @param {string[]} avisos - Lista que recebe o aviso
+ * @return {number} Meta a usar
+ */
+function metaValida(meta: unknown, id: string, avisos: string[]): number {
+  if (ehNumero(meta) && meta >= 0) return meta;
+  avisos.push(
+    `Classificação ${id} com metaMensal ausente ou inválida ` +
+    `(${String(meta)}): usando 0.`
+  );
+  return 0;
 }
 
 /**

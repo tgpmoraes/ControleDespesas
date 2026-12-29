@@ -18,7 +18,11 @@ data class MetaResumo(
     /** Null no item "Sem classificação". */
     val classificacaoId: String? = null,
     /** Aviso sobre a origem do disponível (ex.: "previsto"), ou null. */
-    val avisoSaldo: String? = null
+    val avisoSaldo: String? = null,
+    /** Tipo usado no cálculo ("a definir" conta como variável). */
+    val tipo: TipoClassificacao = TipoClassificacao.VARIAVEL,
+    /** False quando a classificação ainda não tem tipo gravado. */
+    val tipoDefinido: Boolean = false
 ) {
     /** Quanto ainda pode ser gasto (negativo = estourado), arredondado em centavos. */
     val restante: Double
@@ -26,6 +30,13 @@ data class MetaResumo(
 
     val estourado: Boolean
         get() = restante < 0
+
+    /**
+     * Saldo reservado de uma provisão (o que sobra do disponível depois
+     * dos pagamentos do mês). É o mesmo valor de [restante].
+     */
+    val reservado: Double
+        get() = restante
 
     /**
      * Fração gasta do disponível (1.0 = 100%). Null quando o disponível é

@@ -9,10 +9,12 @@ import com.tgpmoraes.controledespesas.data.model.MetaResumo
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.ContaCorrenteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
+import com.tgpmoraes.controledespesas.data.repository.ReceitaRepository
 import com.tgpmoraes.controledespesas.domain.metas.Disponivel
 import com.tgpmoraes.controledespesas.domain.metas.PainelMetas
 import com.tgpmoraes.controledespesas.domain.metas.TipoMes
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
+import com.tgpmoraes.controledespesas.domain.util.MesRef
 import java.time.LocalDate
 
 class DashboardMetasViewModel : ViewModel() {
@@ -20,6 +22,7 @@ class DashboardMetasViewModel : ViewModel() {
     private val repository = DespesaRepository()
     private val contaCorrenteRepository = ContaCorrenteRepository()
     private val cicloFonteRepository = CicloFonteRepository()
+    private val receitaRepository = ReceitaRepository()
 
     private val _metas = mutableStateOf<List<MetaResumo>>(emptyList())
     val metas: State<List<MetaResumo>> = _metas
@@ -132,7 +135,9 @@ class DashboardMetasViewModel : ViewModel() {
 
             buscarDisponiveis(ano, mes) { disponivel ->
                 if (carga != cargaAtual) return@buscarDisponiveis
-                _metas.value = PainelMetas.montarMetas(classificacoes, despesasValidas, disponivel)
+                _metas.value = PainelMetas.montarMetas(
+                    classificacoes, despesasValidas, MesRef(ano, mes), disponivel
+                )
             }
         }
     }
@@ -148,16 +153,35 @@ class DashboardMetasViewModel : ViewModel() {
     ) {
         val hoje = LocalDate.now()
         val tipo = PainelMetas.tipoMes(ano, mes, hoje.year, hoje.monthValue)
+        val mesRef = MesRef(ano, mes)
 
         when (tipo) {
             TipoMes.ATUAL -> contaCorrenteRepository.buscarSaldos { saldos ->
-                callback { PainelMetas.escolherDisponivel(tipo, it, saldos[it.id], null) }
+                val (inicio, fim) = DateUtils.periodoMes(ano, mes)
+                receitaRepository.buscarDoPeriodo(inicio, fim) { receitas ->
+                    // Crédito das receitas do mês em aberto: ainda não está no saldo.
+                    val creditos = receitas
+                        .filter { it.classificacaoTributosId != null }
+                        .groupBy { it.classificacaoTributosId }
+                        .mapValues { (_, lista) -> lista.sumOf { it.valorTributos } }
+                    callback {
+                        PainelMetas.escolherDisponivel(
+                            tipo, it, saldos[it.id], null, mesRef, creditos[it.id] ?: 0.0
+                        )
+                    }
+                }
             }
-            TipoMes.PASSADO -> contaCorrenteRepository.buscarSaldosIniciais(ano, mes) { iniciais ->
-                callback { PainelMetas.escolherDisponivel(tipo, it, null, iniciais[it.id]) }
+            TipoMes.PASSADO -> contaCorrenteRepository.buscarRegistrosDoMes(ano, mes) { registros ->
+                callback {
+                    val registro = registros[it.id]
+                    PainelMetas.escolherDisponivel(
+                        tipo, it, null, registro?.saldoInicial, mesRef,
+                        registro?.creditoReceitas ?: 0.0
+                    )
+                }
             }
             TipoMes.FUTURO -> callback {
-                PainelMetas.escolherDisponivel(tipo, it, null, null)
+                PainelMetas.escolherDisponivel(tipo, it, null, null, mesRef)
             }
         }
     }

@@ -33,6 +33,16 @@ service cloud.firestore {
       allow read, write: if request.auth != null;
     }
 
+    // Receitas (renda bruta, com o tributo separado para a provisão).
+    match /receitas/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    // Configurações do app; hoje só o documento "planejamento".
+    match /configuracoes/{id} {
+      allow read, write: if request.auth != null;
+    }
+
     // Histórico do fechamento mensal (um documento por classificação e
     // mês). Só as Cloud Functions gravam aqui, pelo Admin SDK, que não
     // passa por estas regras; o app apenas lê.

@@ -10,15 +10,18 @@ import {
   FonteFechamento,
   FUSO_PADRAO,
   Periodo,
+  ReceitaFechamento,
   RegistroFechamento,
   calcularPeriodo,
   calcularPeriodoCiclo,
   filtrarDespesasDoPeriodo,
   idFechamento,
   intervaloDeBusca,
+  lerRegistroFechamento,
   mesAnterior,
   mesNoFuso,
   planejarFechamento,
+  somarCreditosReceitas,
   somarGastos,
 } from "./fechamento";
 
@@ -190,42 +193,15 @@ async function calcularPeriodoComHistorico(
 function lerRegistro(
   doc: admin.firestore.DocumentSnapshot
 ): RegistroFechamento {
-  const d = doc.data() ?? {};
-  const numeros = [
-    "ano", "mes", "saldoInicial", "gasto",
-    "metaCreditada", "saldoFinal", "fechadoEm",
-  ];
-  for (const campo of numeros) {
-    if (typeof d[campo] !== "number" || !Number.isFinite(d[campo])) {
-      throw new ErroFechamento(
-        "failed-precondition",
-        `Registro fechamentos/${doc.id} com o campo '${campo}' inválido. ` +
-        "Corrija o documento antes de reprocessar."
-      );
-    }
-  }
-
-  const registro: RegistroFechamento = {
-    classificacaoId: String(d.classificacaoId ?? ""),
-    ano: d.ano,
-    mes: d.mes,
-    saldoInicial: d.saldoInicial,
-    gasto: d.gasto,
-    metaCreditada: d.metaCreditada,
-    saldoFinal: d.saldoFinal,
-    fechadoEm: d.fechadoEm,
-  };
-  if (typeof d.reprocessadoEm === "number") {
-    registro.reprocessadoEm = d.reprocessadoEm;
-  }
-  return registro;
+  return lerRegistroFechamento(doc.id, doc.data() ?? {});
 }
 
 /**
  * Fecha (ou reprocessa) um mês específico, seguindo a convenção descrita
  * em fechamento.ts:
  *
- *   saldoFinal = saldoInicial(M) - gasto(M) + metaCreditada
+ *   saldoFinal = saldoInicial(M) - gasto(M) + creditoReceitas(M)
+ *                + metaCreditada
  *
  * Soma as despesas de cada fonte no período de ciclo correspondente
  * (usando o histórico em "ciclosFonte"), grava um registro por
@@ -299,6 +275,28 @@ async function executarFechamentoMensal(
     `Despesas válidas após filtro de ciclo: ${despesasValidas.length}`
   );
 
+  // Receitas: margem de um dia em cada ponta e filtro pelo mês civil no
+  // fuso de Brasília (a data é a meia-noite local de quem lançou).
+  const umDia = 24 * 60 * 60 * 1000;
+  const receitasSnap = await db
+    .collection("receitas")
+    .where("data", ">=", periodoFallback.inicio - umDia)
+    .where("data", "<", periodoFallback.fim + umDia)
+    .get();
+  const receitas: ReceitaFechamento[] = receitasSnap.docs.map((doc) => ({
+    id: doc.id,
+    data: doc.data().data,
+    valorTributos: doc.data().valorTributos,
+    classificacaoTributosId: doc.data().classificacaoTributosId,
+  }));
+  const creditos = somarCreditosReceitas(receitas, {ano, mes});
+  for (const aviso of creditos.avisos) logger.warn(aviso);
+
+  logger.info(
+    `Receitas no mês: ${receitasSnap.size} | créditos por classificação: ` +
+    JSON.stringify(Array.from(creditos.porClassificacao))
+  );
+
   const anterior = mesAnterior({ano, mes});
 
   const plano = await db.runTransaction(async (t) => {
@@ -310,7 +308,11 @@ async function executarFechamentoMensal(
     const algumSnap = await t.get(db.collection("fechamentos").limit(1));
 
     const classificacoes: ClassificacaoFechamento[] = classSnap.docs.map(
-      (doc) => ({id: doc.id, metaMensal: doc.data().metaMensal})
+      (doc) => ({
+        id: doc.id,
+        metaMensal: doc.data().metaMensal,
+        ajustesMeta: doc.data().ajustesMeta,
+      })
     );
 
     const contas = new Map<string, ContaCorrente>();
@@ -330,6 +332,7 @@ async function executarFechamentoMensal(
       registros: registrosSnap.docs.map(lerRegistro),
       existeAlgumRegistro: !algumSnap.empty,
       gastos,
+      creditosReceitas: creditos.porClassificacao,
     });
 
     for (const registro of resultado.registros) {
@@ -409,8 +412,9 @@ export const fecharMesContaCorrente = onSchedule(
  * Fecha ou reprocessa manualmente um mês específico.
  *
  * - Mês já fechado por esta versão (há registros em "fechamentos"):
- *   recalcula o gasto a partir das despesas e do histórico em
- *   "ciclosFonte", mantendo o saldo inicial e a meta creditada gravados.
+ *   recalcula o gasto e o crédito das receitas a partir das despesas, das
+ *   receitas e do histórico em "ciclosFonte", mantendo o saldo inicial e
+ *   a meta creditada gravados.
  *   A diferença no saldo final é somada aos meses seguintes e ao
  *   conta_corrente.saldo, preservando ajustes manuais. Rodar de novo sem
  *   mudanças não altera nenhum saldo.

@@ -11,9 +11,12 @@ import {
   calcularPeriodoCiclo,
   filtrarDespesasDoPeriodo,
   idFechamento,
+  lerRegistroFechamento,
   mesAnterior,
   mesNoFuso,
+  metaVigente,
   planejarFechamento,
+  somarCreditosReceitas,
   somarGastos,
 } from "../src/fechamento";
 
@@ -85,6 +88,7 @@ function gastos(porId: Record<string, number>, semId = 0): ResumoGastos {
  * @param {number} mes - Mês a fechar
  * @param {number} agora - Instante da execução
  * @param {ResumoGastos} g - Gastos do mês
+ * @param {Record<string, number>} creditos - Crédito de receitas do mês
  * @return {PlanoFechamento} Plano aplicado
  */
 function fechar(
@@ -92,7 +96,8 @@ function fechar(
   ano: number,
   mes: number,
   agora: number,
-  g: ResumoGastos
+  g: ResumoGastos,
+  creditos?: Record<string, number>
 ): PlanoFechamento {
   const anterior = mesAnterior({ano, mes});
   const plano = planejarFechamento({
@@ -108,6 +113,9 @@ function fechar(
       .map((r) => ({...r})),
     existeAlgumRegistro: estado.fechamentos.size > 0,
     gastos: g,
+    creditosReceitas: creditos ?
+      new Map(Object.entries(creditos)) :
+      undefined,
   });
 
   for (const r of plano.registros) {
@@ -200,6 +208,8 @@ describe("primeiro fechamento", () => {
       saldoInicial: 500,
       gasto: 200,
       metaCreditada: 500,
+      // Campo novo: sem receitas, o crédito é 0.
+      creditoReceitas: 0,
       saldoFinal: 800,
       fechadoEm: agora,
     });
@@ -515,5 +525,179 @@ describe("períodos e gastos (mesmo resultado de antes)", () => {
     assert.equal(resumo.porClassificacao.get("B")?.total, 7);
     assert.deepEqual(resumo.semId, {total: 3, quantidade: 1});
     assert.equal(resumo.valoresInvalidos, 1);
+  });
+});
+
+// ---------------------------------------------------------------------
+// Receitas e provisão de tributos
+// ---------------------------------------------------------------------
+
+describe("crédito de receitas", () => {
+  test("entra no saldo final da classificação de tributos", () => {
+    // T: meta fixa 100, saldo 100, pagou 80 e recebeu 450 de crédito.
+    const estado = estadoInicial({A: 500, T: 100}, {A: 500, T: 100});
+    const plano = fechar(estado, 2026, 11, emBrasilia(2026, 12, 1, 3, 30),
+      gastos({A: 200, T: 80}), {T: 450});
+
+    const t = registro(estado, "T", 2026, 11);
+    assert.equal(t?.creditoReceitas, 450);
+    // 100 - 80 + 450 + 100
+    assert.equal(t?.saldoFinal, 570);
+    assert.equal(saldo(estado, "T"), 570);
+    assert.equal(registro(estado, "A", 2026, 11)?.creditoReceitas, 0);
+    assert.equal(saldo(estado, "A"), 800);
+    assert.equal(plano.avisos.length, 0);
+  });
+
+  test("crédito para classificação inexistente gera aviso", () => {
+    const estado = estadoInicial({A: 500}, {A: 500});
+    const plano = fechar(estado, 2026, 11, emBrasilia(2026, 12, 1),
+      gastos({}), {X: 30});
+    assert.ok(plano.avisos.some((a) => a.includes("X, que não existe")));
+    assert.equal(saldo(estado, "A"), 1000);
+  });
+
+  test("receita alterada: reprocessar propaga o delta", () => {
+    const estado = estadoInicial({T: 100}, {T: 100});
+    fechar(estado, 2026, 11, emBrasilia(2026, 12, 1, 3, 30),
+      gastos({T: 0}), {T: 300});
+    // Novembro: 100 + 300 + 100 = 500. Dezembro: 500 - 50 + 0 + 100 = 550.
+    fechar(estado, 2026, 12, emBrasilia(2027, 1, 1, 3, 30),
+      gastos({T: 50}), {});
+    assert.equal(saldo(estado, "T"), 550);
+
+    // A receita de novembro foi corrigida: tributos de 300 para 360.
+    const plano = fechar(estado, 2026, 11, emBrasilia(2027, 1, 10),
+      gastos({T: 0}), {T: 360});
+
+    assert.equal(plano.modo, "reprocessamento");
+    const nov = registro(estado, "T", 2026, 11);
+    assert.equal(nov?.creditoReceitas, 360);
+    assert.equal(nov?.saldoInicial, 100);
+    assert.equal(nov?.metaCreditada, 100);
+    assert.equal(nov?.saldoFinal, 560);
+    assert.equal(registro(estado, "T", 2026, 12)?.saldoInicial, 560);
+    assert.equal(registro(estado, "T", 2026, 12)?.saldoFinal, 610);
+    assert.equal(saldo(estado, "T"), 610);
+  });
+
+  test("reprocessar duas vezes sem mudança não altera nada", () => {
+    const estado = estadoInicial({T: 100}, {T: 100});
+    fechar(estado, 2026, 11, emBrasilia(2026, 12, 1, 3, 30),
+      gastos({T: 20}), {T: 300});
+    const antes = JSON.stringify(Array.from(estado.contas));
+
+    const p1 = fechar(estado, 2026, 11, emBrasilia(2026, 12, 2),
+      gastos({T: 20}), {T: 300});
+    const p2 = fechar(estado, 2026, 11, emBrasilia(2026, 12, 3),
+      gastos({T: 20}), {T: 300});
+
+    assert.equal(p1.contas.length, 0);
+    assert.equal(p2.contas.length, 0);
+    assert.equal(JSON.stringify(Array.from(estado.contas)), antes);
+    assert.equal(registro(estado, "T", 2026, 11)?.saldoFinal, 480);
+  });
+
+  test("registro antigo sem creditoReceitas vale 0", () => {
+    const antigo = lerRegistroFechamento("T_2026_11", {
+      classificacaoId: "T", ano: 2026, mes: 11, saldoInicial: 100,
+      gasto: 20, metaCreditada: 100, saldoFinal: 180, fechadoEm: 1,
+    });
+    assert.equal(antigo.creditoReceitas, 0);
+
+    const estado = estadoInicial({T: 100}, {T: 180});
+    estado.fechamentos.set("T_2026_11", antigo);
+
+    // Sem receitas: nada muda.
+    const semMudanca = fechar(estado, 2026, 11, emBrasilia(2026, 12, 5),
+      gastos({T: 20}));
+    assert.equal(semMudanca.contas.length, 0);
+    assert.equal(saldo(estado, "T"), 180);
+
+    // Receita lançada depois: o crédito entra pelo reprocessamento.
+    fechar(estado, 2026, 11, emBrasilia(2026, 12, 6),
+      gastos({T: 20}), {T: 45.5});
+    assert.equal(registro(estado, "T", 2026, 11)?.creditoReceitas, 45.5);
+    assert.equal(saldo(estado, "T"), 225.5);
+  });
+
+  test("registro com creditoReceitas inválido é recusado", () => {
+    assertRecusado(() => lerRegistroFechamento("T_2026_11", {
+      classificacaoId: "T", ano: 2026, mes: 11, saldoInicial: 100,
+      gasto: 20, metaCreditada: 100, saldoFinal: 180, fechadoEm: 1,
+      creditoReceitas: "abc",
+    }), /creditoReceitas/);
+  });
+
+  test("soma por classificação só as receitas do mês em Brasília", () => {
+    const creditos = somarCreditosReceitas([
+      {id: "r1", data: emBrasilia(2026, 11, 1, 0), valorTributos: 100.1,
+        classificacaoTributosId: "T"},
+      {id: "r2", data: emBrasilia(2026, 11, 30, 0), valorTributos: 0.2,
+        classificacaoTributosId: "T"},
+      // 01/12 00:00 em Brasília: dezembro, mesmo sendo 30/11 em outro fuso.
+      {id: "r3", data: emBrasilia(2026, 12, 1, 0), valorTributos: 999,
+        classificacaoTributosId: "T"},
+      {id: "r4", data: emBrasilia(2026, 10, 31, 0), valorTributos: 999,
+        classificacaoTributosId: "T"},
+      {id: "r5", data: emBrasilia(2026, 11, 10, 0), valorTributos: 0,
+        classificacaoTributosId: null},
+      {id: "r6", data: emBrasilia(2026, 11, 10, 0), valorTributos: 7,
+        classificacaoTributosId: "U"},
+    ], {ano: 2026, mes: 11});
+
+    assert.deepEqual(Array.from(creditos.porClassificacao), [
+      ["T", 100.3], ["U", 7],
+    ]);
+    assert.equal(creditos.avisos.length, 0);
+  });
+});
+
+describe("meta vigente", () => {
+  const ajustes = [
+    {aPartirDe: "2027-03", valor: 700},
+    {aPartirDe: "2027-01", valor: 600},
+    {aPartirDe: "inválido", valor: 1},
+    {aPartirDe: "2026-12", valor: "x"},
+  ];
+
+  test("sem ajustes vale a metaMensal", () => {
+    assert.equal(metaVigente(500, undefined, {ano: 2026, mes: 12}), 500);
+    assert.equal(metaVigente(500, [], {ano: 2026, mes: 12}), 500);
+  });
+
+  test("usa o ajuste com o maior aPartirDe até o mês", () => {
+    assert.equal(metaVigente(500, ajustes, {ano: 2026, mes: 12}), 500);
+    assert.equal(metaVigente(500, ajustes, {ano: 2027, mes: 1}), 600);
+    assert.equal(metaVigente(500, ajustes, {ano: 2027, mes: 2}), 600);
+    assert.equal(metaVigente(500, ajustes, {ano: 2027, mes: 3}), 700);
+    assert.equal(metaVigente(500, ajustes, {ano: 2028, mes: 1}), 700);
+  });
+
+  test("fechamento de dezembro credita a meta de janeiro", () => {
+    const estado = estadoInicial({A: 500}, {A: 500});
+    estado.classificacoes[0].ajustesMeta = [
+      {aPartirDe: "2027-01", valor: 650},
+    ];
+
+    fechar(estado, 2026, 12, emBrasilia(2027, 1, 1, 3, 30),
+      gastos({A: 100}));
+
+    const dez = registro(estado, "A", 2026, 12);
+    assert.equal(dez?.metaCreditada, 650);
+    assert.equal(dez?.saldoFinal, 1050);
+  });
+
+  test("sem conta_corrente, o saldo inicial é a meta do próprio mês", () => {
+    const estado = estadoInicial({A: 500}, {});
+    estado.classificacoes[0].ajustesMeta = [
+      {aPartirDe: "2026-12", valor: 800},
+    ];
+
+    fechar(estado, 2026, 11, emBrasilia(2026, 12, 1, 3, 30), gastos({}));
+
+    const nov = registro(estado, "A", 2026, 11);
+    assert.equal(nov?.saldoInicial, 500);
+    assert.equal(nov?.metaCreditada, 800);
   });
 });
