@@ -9,6 +9,7 @@ import com.tgpmoraes.controledespesas.data.model.MetaResumo
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.ContaCorrenteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
+import com.tgpmoraes.controledespesas.domain.metas.PainelMetas
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
 
 class DashboardMetasViewModel : ViewModel() {
@@ -86,26 +87,10 @@ class DashboardMetasViewModel : ViewModel() {
                 }
             }
 
-            val resultado = despesasValidas
-                .groupBy { it.classificacaoId }
-                .map { (classificacaoId, lista) ->
-
-                    val classificacao = classificacoes.find { it.id == classificacaoId }
-
-                    // Usa saldo da conta corrente; fallback para metaMensal
-                    val saldo = saldosPorClassificacao[classificacaoId]
-                        ?: classificacao?.metaMensal
-                        ?: 0.0
-
-                    MetaResumo(
-                        classificacaoNome = classificacao?.nome ?: "Sem classificação",
-                        metaMensal = classificacao?.metaMensal ?: 0.0,
-                        totalGasto = lista.sumOf { it.valor },
-                        saldoDisponivel = saldo
-                    )
-                }
-
-            _metas.value = resultado
+            // Usa saldo da conta corrente; fallback para metaMensal
+            _metas.value = PainelMetas.montarMetas(classificacoes, despesasValidas) {
+                saldosPorClassificacao[it.id] ?: it.metaMensal
+            }
         }
     }
 }
