@@ -22,7 +22,7 @@ class PainelMetasTest {
         val metas = PainelMetas.montarMetas(
             listOf(mercado, lazer),
             listOf(despesa("m", 100.0))
-        ) { it.metaMensal }
+        ) { Disponivel(it.metaMensal) }
 
         val l = metas.single { it.classificacaoId == "l" }
         assertEquals(0.0, l.totalGasto, 0.0)
@@ -33,7 +33,7 @@ class PainelMetasTest {
 
     @Test
     fun semClassificacaoSoQuandoHouverDespesa() {
-        val semNada = PainelMetas.montarMetas(listOf(mercado), emptyList()) { it.metaMensal }
+        val semNada = PainelMetas.montarMetas(listOf(mercado), emptyList()) { Disponivel(it.metaMensal) }
         assertTrue(semNada.none { it.classificacaoNome == PainelMetas.SEM_CLASSIFICACAO })
 
         val metas = PainelMetas.montarMetas(
@@ -43,7 +43,7 @@ class PainelMetasTest {
                 despesa("removida", 15.0),
                 despesa("m", 20.0)
             )
-        ) { it.metaMensal }
+        ) { Disponivel(it.metaMensal) }
 
         val sem = metas.single { it.classificacaoNome == PainelMetas.SEM_CLASSIFICACAO }
         assertNull(sem.classificacaoId)
@@ -57,7 +57,7 @@ class PainelMetasTest {
         val metas = PainelMetas.montarMetas(
             listOf(mercado, lazer, educacao),
             listOf(despesa("m", 600.0))
-        ) { it.metaMensal }
+        ) { Disponivel(it.metaMensal) }
 
         assertEquals(
             listOf("Mercado", "Educação", "Lazer"),
@@ -67,8 +67,58 @@ class PainelMetasTest {
 
     @Test
     fun usaODisponivelInformado() {
-        val metas = PainelMetas.montarMetas(listOf(mercado), emptyList()) { -50.0 }
+        val metas = PainelMetas.montarMetas(listOf(mercado), emptyList()) { Disponivel(-50.0) }
         assertEquals(-50.0, metas.single().saldoDisponivel, 0.0)
         assertTrue(metas.single().estourado)
+    }
+
+    // --- Escolha do disponível (dez/2026 como mês atual) ---
+
+    private fun tipo(ano: Int, mes: Int) = PainelMetas.tipoMes(ano, mes, 2026, 12)
+
+    @Test
+    fun tipoDoMesConsideraAViradaDeAno() {
+        assertEquals(TipoMes.ATUAL, tipo(2026, 12))
+        assertEquals(TipoMes.PASSADO, tipo(2026, 11))
+        assertEquals(TipoMes.PASSADO, tipo(2025, 12))
+        assertEquals(TipoMes.FUTURO, tipo(2027, 1))
+    }
+
+    @Test
+    fun mesAtualUsaContaCorrente() {
+        val d = PainelMetas.escolherDisponivel(TipoMes.ATUAL, mercado, 812.5, 999.0)
+        assertEquals(Disponivel(812.5), d)
+    }
+
+    @Test
+    fun mesAtualSemContaCorrenteUsaMeta() {
+        val d = PainelMetas.escolherDisponivel(TipoMes.ATUAL, mercado, null, null)
+        assertEquals(Disponivel(500.0), d)
+    }
+
+    @Test
+    fun mesPassadoComRegistroUsaSaldoInicial() {
+        val d = PainelMetas.escolherDisponivel(TipoMes.PASSADO, mercado, 812.5, -30.0)
+        assertEquals(Disponivel(-30.0), d)
+    }
+
+    @Test
+    fun mesPassadoSemRegistroUsaMetaComAviso() {
+        val d = PainelMetas.escolherDisponivel(TipoMes.PASSADO, mercado, 812.5, null)
+        assertEquals(Disponivel(500.0, PainelMetas.AVISO_SEM_HISTORICO), d)
+    }
+
+    @Test
+    fun mesFuturoUsaMetaComoPrevisto() {
+        val d = PainelMetas.escolherDisponivel(TipoMes.FUTURO, mercado, 812.5, 100.0)
+        assertEquals(Disponivel(500.0, PainelMetas.AVISO_PREVISTO), d)
+    }
+
+    @Test
+    fun avisoChegaAoResumo() {
+        val metas = PainelMetas.montarMetas(listOf(mercado), emptyList()) {
+            PainelMetas.escolherDisponivel(TipoMes.FUTURO, it, null, null)
+        }
+        assertEquals(PainelMetas.AVISO_PREVISTO, metas.single().avisoSaldo)
     }
 }

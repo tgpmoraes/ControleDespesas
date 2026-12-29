@@ -16,7 +16,9 @@ data class MetaResumo(
     val totalGasto: Double,
     val saldoDisponivel: Double = metaMensal, // fallback enquanto conta_corrente não existir
     /** Null no item "Sem classificação". */
-    val classificacaoId: String? = null
+    val classificacaoId: String? = null,
+    /** Aviso sobre a origem do disponível (ex.: "previsto"), ou null. */
+    val avisoSaldo: String? = null
 ) {
     /** Quanto ainda pode ser gasto (negativo = estourado), arredondado em centavos. */
     val restante: Double

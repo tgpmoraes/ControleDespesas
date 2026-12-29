@@ -77,6 +77,14 @@ fun MetaCard(
                 else
                     MaterialTheme.colorScheme.onSurface
             )
+
+            meta.avisoSaldo?.let { aviso ->
+                Text(
+                    text = "Disponível $aviso",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
