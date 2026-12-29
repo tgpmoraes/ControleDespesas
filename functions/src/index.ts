@@ -3,6 +3,7 @@ import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {logger} from "firebase-functions";
 import * as admin from "firebase-admin";
 import {
+  CicloRegistrado,
   ClassificacaoFechamento,
   ContaCorrente,
   DespesaFechamento,
@@ -14,10 +15,13 @@ import {
   RegistroFechamento,
   calcularPeriodo,
   calcularPeriodoCiclo,
+  compararMes,
+  diaCicloVigente,
   filtrarDespesasDoPeriodo,
   idFechamento,
   intervaloDeBusca,
   lerRegistroFechamento,
+  MesAno,
   mesAnterior,
   mesNoFuso,
   planejarFechamento,
@@ -93,72 +97,72 @@ export const gerarDespesasRecorrentesMensal = onSchedule(
 );
 
 /**
- * Histórico de diaInicioCiclo por fonte/ano/mes, na coleção "ciclosFonte".
- * Espelha exatamente o CicloFonteRepository.kt do Android: cada mês tem sua
- * própria linha, então mudar o dia hoje não recalcula meses já fechados.
- * @param {string} fonteId - Id da fonte
- * @param {number} ano - Ano do ciclo
- * @param {number} mes - Mês do ciclo (1..12)
- * @return {Promise<number | null>} diaInicioCiclo salvo, ou null se não existir
+ * Lê todo o histórico de "ciclosFonte", agrupado por fonte. Usa os campos
+ * do documento e, se faltarem, o formato do id
+ * "{fonteId}_{ano}_{mes com 2 dígitos}".
+ * @return {Promise<Map<string, CicloRegistrado[]>>} Documentos por fonte
  */
-async function buscarCicloFonte(
-  fonteId: string,
-  ano: number,
-  mes: number
-): Promise<number | null> {
-  const mesFormatado = String(mes).padStart(2, "0");
-  const doc = await db
-    .collection("ciclosFonte")
-    .doc(`${fonteId}_${ano}_${mesFormatado}`)
-    .get();
-
-  if (!doc.exists) return null;
-
-  const dia = doc.data()?.diaInicioCiclo;
-  return typeof dia === "number" ? dia : null;
+async function lerHistoricoCiclos(): Promise<Map<string, CicloRegistrado[]>> {
+  const snap = await db.collection("ciclosFonte").get();
+  const porFonte = new Map<string, CicloRegistrado[]>();
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    const partes = /^(.+)_(\d{4})_(\d{2})$/.exec(doc.id);
+    const fonteId = typeof d.fonteId === "string" ? d.fonteId : partes?.[1];
+    const ano = typeof d.ano === "number" ? d.ano : Number(partes?.[2]);
+    const mes = typeof d.mes === "number" ? d.mes : Number(partes?.[3]);
+    const dia = d.diaInicioCiclo;
+    if (
+      !fonteId || !Number.isInteger(ano) || !Number.isInteger(mes) ||
+      mes < 1 || mes > 12 || typeof dia !== "number"
+    ) {
+      logger.warn(`ciclosFonte/${doc.id} inválido: ignorado.`);
+      continue;
+    }
+    const lista = porFonte.get(fonteId) ?? [];
+    lista.push({ano, mes, diaInicioCiclo: dia});
+    porFonte.set(fonteId, lista);
+  }
+  return porFonte;
 }
 
 /**
  * Garante que exista uma linha de ciclo para fonteId/ano/mes. Se não
- * existir, repete o diaInicioCiclo do mês anterior (ou usa diaFallback —
- * o diaInicioCiclo atual da fonte — na primeira vez / migração) e grava.
+ * existir, grava o dia vigente calculado em memória (último documento
+ * anterior ou, sem nenhum, o dia da fonte). Só o fechamento grava aqui:
+ * assim o mês fechado fica com o dia que valeu nele.
  * @param {string} fonteId - Id da fonte
- * @param {number} diaFallback - diaInicioCiclo atual da fonte (bootstrap)
- * @param {number} ano - Ano do ciclo
- * @param {number} mes - Mês do ciclo (1..12)
- * @return {Promise<number>} diaInicioCiclo vigente para ano/mes
+ * @param {CicloRegistrado[]} historico - Documentos da fonte (atualizado)
+ * @param {number} diaFonte - diaInicioCiclo atual da fonte
+ * @param {MesAno} mes - Mês do ciclo
+ * @return {Promise<number>} diaInicioCiclo vigente no mês
  */
 async function garantirCicloFonte(
   fonteId: string,
-  diaFallback: number,
-  ano: number,
-  mes: number
+  historico: CicloRegistrado[],
+  diaFonte: number,
+  mes: MesAno
 ): Promise<number> {
-  const existente = await buscarCicloFonte(fonteId, ano, mes);
-  if (existente != null) return existente;
+  const existente = historico.find((c) => compararMes(c, mes) === 0);
+  if (existente) return existente.diaInicioCiclo;
 
-  const anoAnterior = mes === 1 ? ano - 1 : ano;
-  const mesAnterior = mes === 1 ? 12 : mes - 1;
-  const anterior = await buscarCicloFonte(fonteId, anoAnterior, mesAnterior);
-  const dia = anterior ?? diaFallback;
-
-  const mesFormatado = String(mes).padStart(2, "0");
+  const dia = diaCicloVigente(historico, diaFonte, mes);
   await db
     .collection("ciclosFonte")
-    .doc(`${fonteId}_${ano}_${mesFormatado}`)
-    .set({fonteId, ano, mes, diaInicioCiclo: dia});
+    .doc(`${fonteId}_${mes.ano}_${String(mes.mes).padStart(2, "0")}`)
+    .set({fonteId, ano: mes.ano, mes: mes.mes, diaInicioCiclo: dia});
+  historico.push({ano: mes.ano, mes: mes.mes, diaInicioCiclo: dia});
 
   return dia;
 }
 
-
 /**
  * Calcula o período (início, fim) de uma fonte para ano/mes usando o
  * histórico em "ciclosFonte": o dia do PRÓPRIO mês fecha o ciclo, e o dia
- * do mês ANTERIOR abre — criando as linhas que faltarem (equivalente a
- * "quando virar o mês, gerar uma nova linha repetindo o dia anterior").
+ * do mês ANTERIOR abre, gravando as linhas que faltarem.
  * @param {string} fonteId - Id da fonte
  * @param {number | null} diaInicioCicloFonte - diaInicioCiclo atual da fonte
+ * @param {CicloRegistrado[]} historico - Documentos da fonte
  * @param {number} ano - Ano do período
  * @param {number} mes - Mês do período (1..12)
  * @return {Promise<Periodo>} Período calculado
@@ -166,6 +170,7 @@ async function garantirCicloFonte(
 async function calcularPeriodoComHistorico(
   fonteId: string,
   diaInicioCicloFonte: number | null,
+  historico: CicloRegistrado[],
   ano: number,
   mes: number
 ): Promise<Periodo> {
@@ -175,11 +180,12 @@ async function calcularPeriodoComHistorico(
 
   const anterior = mesAnterior({ano, mes});
 
-  const diaFim = await garantirCicloFonte(
-    fonteId, diaInicioCicloFonte, ano, mes
-  );
+  // Primeiro o mês anterior, para que o do próprio mês herde dele.
   const diaInicio = await garantirCicloFonte(
-    fonteId, diaInicioCicloFonte, anterior.ano, anterior.mes
+    fonteId, historico, diaInicioCicloFonte, anterior
+  );
+  const diaFim = await garantirCicloFonte(
+    fonteId, historico, diaInicioCicloFonte, {ano, mes}
   );
 
   return calcularPeriodoCiclo(ano, mes, diaFim, diaInicio);
@@ -237,10 +243,12 @@ async function executarFechamentoMensal(
       (doc.data().diaInicioCiclo as number) ?? null,
   }));
 
+  const historicoCiclos = await lerHistoricoCiclos();
   const periodosPorFonte = new Map<string, Periodo>();
   for (const fonte of fontes) {
+    const historico = historicoCiclos.get(fonte.id) ?? [];
     const periodo = await calcularPeriodoComHistorico(
-      fonte.id, fonte.diaInicioCiclo, ano, mes
+      fonte.id, fonte.diaInicioCiclo, historico, ano, mes
     );
     periodosPorFonte.set(fonte.id, periodo);
   }

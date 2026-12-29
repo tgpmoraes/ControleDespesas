@@ -4,6 +4,9 @@ import androidx.compose.runtime.*
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.repository.FonteRepository
 import com.tgpmoraes.controledespesas.ui.screen.CadastroDespesaScreen
+import com.tgpmoraes.controledespesas.ui.screen.CartoesScreen
+import com.tgpmoraes.controledespesas.ui.screen.PlanejamentoScreen
+import com.tgpmoraes.controledespesas.ui.screen.ReceitasScreen
 import com.tgpmoraes.controledespesas.ui.screen.ConsolidadoFontesScreen
 import com.tgpmoraes.controledespesas.ui.screen.DashboardMetasScreen
 import com.tgpmoraes.controledespesas.ui.screen.ListaDespesasFonteScreen
@@ -37,8 +40,25 @@ fun AppContent() {
                 anoSelecionado = ano
                 mesSelecionado = mes
                 telaAtual = "consolidado"
-            }
+            },
+            onVerReceitas = { ano, mes ->
+                anoSelecionado = ano
+                mesSelecionado = mes
+                telaAtual = "receitas"
+            },
+            onVerPlanejamento = { telaAtual = "planejamento" },
+            onVerCartoes = { telaAtual = "cartoes" }
         )
+
+        "receitas" -> ReceitasScreen(
+            ano = anoSelecionado,
+            mes = mesSelecionado,
+            onVoltar = { telaAtual = "dashboard" }
+        )
+
+        "planejamento" -> PlanejamentoScreen(onVoltar = { telaAtual = "dashboard" })
+
+        "cartoes" -> CartoesScreen(onVoltar = { telaAtual = "dashboard" })
 
         "cadastro" -> CadastroDespesaScreen(
             despesaParaEdicao = despesaSelecionada,

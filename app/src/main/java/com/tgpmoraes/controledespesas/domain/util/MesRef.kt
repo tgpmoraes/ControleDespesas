@@ -32,6 +32,10 @@ data class MesRef(val ano: Int, val mes: Int) : Comparable<MesRef> {
     /** Formato gravado no Firestore: "AAAA-MM". */
     fun formatar(): String = "%04d-%02d".format(ano, mes)
 
+    /** Nome do mês: "dezembro". */
+    fun nomeDoMes(): String = java.time.Month.of(mes)
+        .getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("pt", "BR"))
+
     /** Formato de exibição: "MM/AAAA". */
     fun rotulo(): String = "%02d/%04d".format(mes, ano)
 
@@ -42,6 +46,15 @@ data class MesRef(val ano: Int, val mes: Int) : Comparable<MesRef> {
         fun ler(texto: String?): MesRef? {
             val m = formato.matchEntire(texto?.trim() ?: return null) ?: return null
             return MesRef(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        }
+
+        /** Lê o que foi digitado: "AAAA-MM" ou "MM/AAAA". */
+        fun lerDigitado(texto: String): MesRef? {
+            val limpo = texto.trim()
+            ler(limpo)?.let { return it }
+            val m = Regex("""^(\d{1,2})/(\d{4})$""").matchEntire(limpo) ?: return null
+            val mes = m.groupValues[1].toInt()
+            return if (mes in 1..12) MesRef(m.groupValues[2].toInt(), mes) else null
         }
 
         fun de(data: LocalDate) = MesRef(data.year, data.monthValue)

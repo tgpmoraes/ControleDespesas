@@ -8,7 +8,8 @@ import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
-import com.tgpmoraes.controledespesas.domain.util.DateUtils
+import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
+import com.tgpmoraes.controledespesas.domain.util.MesRef
 
 class ListaDespesasViewModel : ViewModel() {
 
@@ -57,82 +58,21 @@ class ListaDespesasViewModel : ViewModel() {
         val (ano, mes, classificacaoFiltro) = consultaAtual ?: return
         val fontes = fontes ?: return
 
-        // 📅 período do mês (débito)
-        val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
+        // Débito usa o mês civil e cartão, a fatura do mês, calculada em
+        // memória a partir do histórico (sem gravar em ciclosFonte).
+        cicloFonteRepository.carregarHistorico { historico ->
+            if (carga != cargaAtual) return@carregarHistorico
+            val periodos = PeriodosDoMes.calcular(fontes, historico, MesRef(ano, mes))
 
-        // 🔁 ciclos por fonte (crédito) — busca o período de cada uma via
-        // histórico (CicloFonteRepository), que pode envolver leitura/escrita
-        // assíncrona no Firestore, por isso o resultado é agregado em callback
-        val fontesCartao = fontes.filter { it.diaInicioCiclo != null }
-
-        if (fontesCartao.isEmpty()) {
-            carregarComPeriodos(carga, fontes, inicioMes, fimMes, emptyMap(), classificacaoFiltro)
-            return
-        }
-
-        val ciclosPorFonte = mutableMapOf<String, Pair<Long, Long>>()
-        var processadas = 0
-
-        for (fonte in fontesCartao) {
-            cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
-                if (carga != cargaAtual) return@buscarPeriodoCiclo
-
-                ciclosPorFonte[fonte.id] = periodo.inicio to periodo.fim
-                processadas++
-
-                if (processadas == fontesCartao.size) {
-                    carregarComPeriodos(
-                        carga, fontes, inicioMes, fimMes, ciclosPorFonte, classificacaoFiltro
-                    )
-                }
+            repository.buscarDespesasDoPeriodo(
+                inicio = periodos.inicioBusca,
+                fim = periodos.fimBusca,
+                null,
+                classificacaoNome = classificacaoFiltro
+            ) { despesas ->
+                if (carga != cargaAtual) return@buscarDespesasDoPeriodo
+                _despesas.value = despesas.filter { periodos.contem(it) }
             }
-        }
-    }
-
-    private fun carregarComPeriodos(
-        carga: Int,
-        fontes: List<Fonte>,
-        inicioMes: Long,
-        fimMes: Long,
-        ciclosPorFonte: Map<String, Pair<Long, Long>>,
-        classificacaoFiltro: String?
-    ) {
-
-        // 🔍 intervalo mínimo para uma única query
-        val inicioBusca = listOf(
-            inicioMes,
-            ciclosPorFonte.values.minOfOrNull { it.first }
-        ).filterNotNull().minOrNull()!!
-
-        val fimBusca = listOf(
-            fimMes,
-            ciclosPorFonte.values.maxOfOrNull { it.second }
-        ).filterNotNull().maxOrNull()!!
-
-        repository.buscarDespesasDoPeriodo(
-            inicio = inicioBusca,
-            fim = fimBusca,
-            null,
-            classificacaoNome = classificacaoFiltro
-        ) { despesas ->
-            if (carga != cargaAtual) return@buscarDespesasDoPeriodo
-
-            val despesasValidas = despesas.filter { despesa ->
-
-                val fonte = fontes.find { it.id == despesa.fonteId }
-
-                when (fonte?.diaInicioCiclo) {
-                    null -> despesa.data >= inicioMes && despesa.data < fimMes
-                    else -> {
-                        val (inicio, fim) =
-                            ciclosPorFonte[fonte.id] ?: return@filter false
-
-                        despesa.data >= inicio && despesa.data < fim
-                    }
-                }
-            }
-
-            _despesas.value = despesasValidas
         }
     }
 

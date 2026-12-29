@@ -6,7 +6,9 @@ import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.data.repository.FonteRepository
+import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
+import com.tgpmoraes.controledespesas.domain.util.MesRef
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -40,10 +42,13 @@ class ListaDespesasFonteViewModel : ViewModel() {
                 return@buscarFontePorId
             }
 
-            cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
-                Log.d("DEBUG_LISTA_FONTE", "Inicio: ${periodo.inicio}")
-                Log.d("DEBUG_LISTA_FONTE", "Fim: ${periodo.fim}")
-                buscarEAtualizar(periodo.inicio, periodo.fim, fonteId)
+            // Fatura calculada em memória, sem gravar em ciclosFonte.
+            cicloFonteRepository.carregarHistorico { historico ->
+                val periodos = PeriodosDoMes.calcular(listOf(fonte), historico, MesRef(ano, mes))
+                val (inicio, fim) = periodos.porFonte.getValue(fonte.id)
+                Log.d("DEBUG_LISTA_FONTE", "Inicio: $inicio")
+                Log.d("DEBUG_LISTA_FONTE", "Fim: $fim")
+                buscarEAtualizar(inicio, fim, fonteId)
             }
         }
     }

@@ -6,12 +6,12 @@ import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.data.model.FonteResumo
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
-import com.tgpmoraes.controledespesas.domain.util.DateUtils
+import com.tgpmoraes.controledespesas.domain.ciclos.Fatura
+import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
+import com.tgpmoraes.controledespesas.domain.util.MesRef
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import java.time.format.DateTimeFormatter
 
 
 class ConsolidadoViewModel : ViewModel() {
@@ -24,86 +24,44 @@ class ConsolidadoViewModel : ViewModel() {
 
     private val _fontes = mutableListOf<Fonte>()
 
-    // fonteId -> (diaFimCicloMesAtual, diaInicioCicloMesAnterior), para
-    // exibir a descrição do ciclo com os dias que valeram naquele mês
-    private val _ciclosPorFonte = mutableMapOf<String, Pair<Int, Int>>()
+    // fonteId -> fatura do mês, para exibir o período que valeu naquele mês
+    private val _faturasPorFonte = mutableMapOf<String, Fatura>()
 
-    private fun gerarDescricaoCiclo(
-        ano: Int,
-        mes: Int,
-        diaFimCiclo: Int,
-        diaInicioCicloAnterior: Int
-    ): String {
+    private val formatoDia = DateTimeFormatter.ofPattern("dd/MM")
 
-        val anoAnterior = if (mes == 1) ano - 1 else ano
-        val mesAnterior = if (mes == 1) 12 else mes - 1
-
-        val inicio = Calendar.getInstance().apply {
-            set(anoAnterior, mesAnterior - 1, diaInicioCicloAnterior)
-        }
-
-        val fim = Calendar.getInstance().apply {
-            set(ano, mes - 1, diaFimCiclo)
-            add(Calendar.DAY_OF_MONTH, -1)
-        }
-
-        val formato = SimpleDateFormat("dd/MM", Locale.getDefault())
-
-        return "${formato.format(inicio.time)} - ${formato.format(fim.time)}"
-    }
+    private fun gerarDescricaoCiclo(fatura: Fatura): String =
+        "${fatura.inicio.format(formatoDia)} - ${fatura.ultimoDia.format(formatoDia)}"
 
     fun carregarConsolidado(ano: Int, mes: Int) {
 
         repository.buscarFontes { listaFontes ->
 
-            _fontes.clear()
-            _fontes.addAll(listaFontes)
-            _ciclosPorFonte.clear()
+            // Sem gravar em ciclosFonte: a fatura é calculada em memória.
+            cicloFonteRepository.carregarHistorico { historico ->
 
-            if (_fontes.isEmpty()) {
-                _despesas.value = emptyList()
-                return@buscarFontes
-            }
+                _fontes.clear()
+                _fontes.addAll(listaFontes)
+                _faturasPorFonte.clear()
 
-            val todasDespesas = mutableListOf<Despesa>()
-            var fontesProcessadas = 0
+                if (_fontes.isEmpty()) {
+                    _despesas.value = emptyList()
+                    return@carregarHistorico
+                }
 
-            fun processarPeriodo(fonte: Fonte, inicio: Long, fim: Long) {
+                val mesRef = MesRef(ano, mes)
+                val periodos = PeriodosDoMes.calcular(_fontes, historico, mesRef)
+                for (fonte in _fontes) {
+                    historico.fatura(fonte, mesRef)?.let { _faturasPorFonte[fonte.id] = it }
+                }
+
                 repository.buscarDespesasDoPeriodo(
-                    inicio,
-                    fim,
+                    periodos.inicioBusca,
+                    periodos.fimBusca,
                     null
                 ) { despesasPeriodo ->
-
-                    val filtradas = despesasPeriodo.filter {
-                        it.fonteId == fonte.id
-                    }
-
-                    todasDespesas.addAll(filtradas)
-
-                    fontesProcessadas++
-
-                    if (fontesProcessadas == _fontes.size) {
-                        _despesas.value = todasDespesas
-                    }
-                }
-            }
-
-            for (fonte in _fontes) {
-
-                if (fonte.diaInicioCiclo == null) {
-
-                    // ✅ Débito → mês calendário
-                    val (inicio, fim) = DateUtils.periodoMes(ano, mes)
-                    processarPeriodo(fonte, inicio, fim)
-
-                } else {
-
-                    // ✅ Cartão → ciclo com base no histórico por mês
-                    cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
-                        _ciclosPorFonte[fonte.id] =
-                            periodo.diaFimCiclo to periodo.diaInicioCicloAnterior
-                        processarPeriodo(fonte, periodo.inicio, periodo.fim)
+                    val idsFontes = _fontes.map { it.id }.toSet()
+                    _despesas.value = despesasPeriodo.filter {
+                        it.fonteId in idsFontes && periodos.contem(it)
                     }
                 }
             }
@@ -125,9 +83,7 @@ class ConsolidadoViewModel : ViewModel() {
 
                 val fonte = _fontes.find { it.id == fonteId }
 
-                val ciclo = _ciclosPorFonte[fonteId]?.let { (diaFim, diaInicioAnterior) ->
-                    gerarDescricaoCiclo(ano, mes, diaFim, diaInicioAnterior)
-                }
+                val ciclo = _faturasPorFonte[fonteId]?.let { gerarDescricaoCiclo(it) }
 
                 FonteResumo(
                     fonteId = fonteId,

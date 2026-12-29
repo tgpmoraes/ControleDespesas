@@ -45,4 +45,24 @@ object ValorUtils {
 
         return normalizado.toBigDecimal().toDouble().takeIf { it > 0 }
     }
+
+    private val zero = Regex("""^0+([.,]0{1,2})?$""")
+
+    /** Como [lerValor], mas aceita zero ("0", "0,00"). Para metas e reservas. */
+    fun lerValorOuZero(texto: String): Double? {
+        val limpo = texto.trim().removePrefix("R$").trim()
+        return if (zero.matches(limpo)) 0.0 else lerValor(limpo)
+    }
+
+    /** Percentual de 0 a 100, com vírgula ou ponto ("15", "15,5"). */
+    fun lerPercentual(texto: String): Double? {
+        val limpo = texto.trim().removeSuffix("%").trim().replace(',', '.')
+        if (!Regex("""^\d{1,3}(\.\d{1,2})?$""").matches(limpo)) return null
+        return limpo.toBigDecimal().toDouble().takeIf { it in 0.0..100.0 }
+    }
+
+    /** Percentual para exibir: 15.0 -> "15", 15.5 -> "15,5". */
+    fun formatarPercentual(valor: Double): String =
+        if (valor == Math.floor(valor)) valor.toLong().toString()
+        else valor.toString().replace('.', ',')
 }

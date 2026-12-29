@@ -1,6 +1,8 @@
 package com.tgpmoraes.controledespesas.domain.util
 
+import com.tgpmoraes.controledespesas.domain.ciclos.CiclosCartao
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Calendar
@@ -41,35 +43,27 @@ object DateUtils {
      *   (define o "início").
      *
      * Os dois dias podem ser diferentes quando o diaInicioCiclo do cartão
-     * mudou de um mês para o outro — por isso não fazem mais parte de um
-     * único valor fixo, e sim de um histórico por mês (ver CicloFonteRepository).
+     * mudou de um mês para o outro (ver CiclosCartao). Dias 29 a 31 viram
+     * o último dia do mês nos meses mais curtos, em vez de transbordar.
      */
     fun calcularPeriodoCiclo(
         diaFimCiclo: Int,
         diaInicioCicloAnterior: Int,
         ano: Int,
-        mes: Int // 1..12
+        mes: Int, // 1..12
+        fuso: ZoneId = ZoneId.systemDefault()
     ): Pair<Long, Long> {
-
-        val fim = Calendar.getInstance().apply {
-            set(Calendar.YEAR, ano)
-            set(Calendar.MONTH, mes - 1) // Calendar é 0-based
-            set(Calendar.DAY_OF_MONTH, diaFimCiclo)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        val inicio = Calendar.getInstance().apply {
-            timeInMillis = fim.timeInMillis
-            add(Calendar.MONTH, -1)
-            set(Calendar.DAY_OF_MONTH, diaInicioCicloAnterior)
-        }
-
-        return Pair(inicio.timeInMillis, fim.timeInMillis)
+        val fatura = CiclosCartao.fatura(MesRef(ano, mes), diaFimCiclo, diaInicioCicloAnterior)
+        return inicioDoDia(fatura.inicio, fuso) to inicioDoDia(fatura.fimExclusivo, fuso)
     }
 
+    /** Meia-noite local de [data], em millis. */
+    fun inicioDoDia(data: LocalDate, fuso: ZoneId = ZoneId.systemDefault()): Long =
+        data.atStartOfDay(fuso).toInstant().toEpochMilli()
+
+    /** Data local de um instante gravado em millis. */
+    fun dataLocal(millis: Long, fuso: ZoneId = ZoneId.systemDefault()): LocalDate =
+        Instant.ofEpochMilli(millis).atZone(fuso).toLocalDate()
 
     fun periodoMes(ano: Int, mes: Int): Pair<Long, Long> {
         val inicio = Calendar.getInstance()

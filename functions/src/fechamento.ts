@@ -419,19 +419,67 @@ export function calcularPeriodo(
     fimDate.setTime(inicioDate.getTime());
     fimDate.setMonth(fimDate.getMonth() + 1);
   } else {
-    fimDate.setFullYear(ano, mes - 1, diaInicioCiclo);
-    fimDate.setHours(0, 0, 0, 0);
-
-    inicioDate.setTime(fimDate.getTime());
-    inicioDate.setMonth(inicioDate.getMonth() - 1);
+    return calcularPeriodoCiclo(ano, mes, diaInicioCiclo, diaInicioCiclo);
   }
 
   return {inicio: inicioDate.getTime(), fim: fimDate.getTime()};
 }
 
 /**
+ * @param {number} ano - Ano
+ * @param {number} mes - Mês (1..12)
+ * @return {number} Quantidade de dias do mês
+ */
+export function diasNoMes(ano: number, mes: number): number {
+  return new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+}
+
+/**
+ * Dia [dia] no mês, limitado ao último dia: 29, 30 e 31 viram o último
+ * dia nos meses mais curtos, em vez de transbordar para o mês seguinte.
+ * @param {number} ano - Ano
+ * @param {number} mes - Mês (1..12)
+ * @param {number} dia - Dia desejado
+ * @return {number} Dia válido no mês
+ */
+export function diaNoMes(ano: number, mes: number, dia: number): number {
+  return Math.min(Math.max(1, dia), diasNoMes(ano, mes));
+}
+
+/** Documento de "ciclosFonte" já lido. */
+export interface CicloRegistrado {
+  ano: number;
+  mes: number;
+  diaInicioCiclo: number;
+}
+
+/**
+ * Dia de ciclo que vale em um mês, calculado sem gravar: o documento do
+ * próprio mês; sem ele, o último documento anterior (mesmo que vários
+ * meses antes); sem nenhum, o dia atual da fonte. Mesma regra de
+ * CiclosCartao.diaVigente no app.
+ * @param {CicloRegistrado[]} historico - Documentos da fonte
+ * @param {number} diaFonte - fontes.diaInicioCiclo
+ * @param {MesAno} mes - Mês de referência
+ * @return {number} Dia vigente
+ */
+export function diaCicloVigente(
+  historico: CicloRegistrado[],
+  diaFonte: number,
+  mes: MesAno
+): number {
+  let escolhido: CicloRegistrado | null = null;
+  for (const c of historico) {
+    if (compararMes(c, mes) > 0) continue;
+    if (!escolhido || compararMes(c, escolhido) > 0) escolhido = c;
+  }
+  return escolhido ? escolhido.diaInicioCiclo : diaFonte;
+}
+
+/**
  * Período de um ciclo de cartão a partir dos dias do histórico: o dia do
- * PRÓPRIO mês fecha o ciclo e o dia do mês ANTERIOR abre.
+ * PRÓPRIO mês fecha o ciclo e o dia do mês ANTERIOR abre. Dias 29 a 31
+ * viram o último dia do mês nos meses mais curtos.
  * @param {number} ano - Ano do período
  * @param {number} mes - Mês do período (1..12)
  * @param {number} diaFim - diaInicioCiclo registrado para ano/mes
@@ -444,14 +492,17 @@ export function calcularPeriodoCiclo(
   diaFim: number,
   diaInicio: number
 ): Periodo {
+  const anterior = mesAnterior({ano, mes});
+
   const fimDate = new Date();
-  fimDate.setFullYear(ano, mes - 1, diaFim);
+  fimDate.setFullYear(ano, mes - 1, diaNoMes(ano, mes, diaFim));
   fimDate.setHours(0, 0, 0, 0);
 
   const inicioDate = new Date();
-  inicioDate.setTime(fimDate.getTime());
-  inicioDate.setMonth(inicioDate.getMonth() - 1);
-  inicioDate.setDate(diaInicio);
+  inicioDate.setFullYear(
+    anterior.ano, anterior.mes - 1,
+    diaNoMes(anterior.ano, anterior.mes, diaInicio)
+  );
   inicioDate.setHours(0, 0, 0, 0);
 
   return {inicio: inicioDate.getTime(), fim: fimDate.getTime()};

@@ -1,162 +1,95 @@
 package com.tgpmoraes.controledespesas.data.repository
 
+import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestore
-import com.tgpmoraes.controledespesas.data.model.CicloFonte
-import com.tgpmoraes.controledespesas.data.model.Fonte
-import com.tgpmoraes.controledespesas.domain.util.DateUtils
-
-/**
- * Resultado de um período de ciclo de cartão, já com os dois dias que o
- * originaram (o do mês atual, que fecha o ciclo, e o do mês anterior, que
- * abre) — úteis para exibir a descrição do ciclo na tela.
- */
-data class PeriodoCiclo(
-    val inicio: Long,
-    val fim: Long,
-    val diaFimCiclo: Int,
-    val diaInicioCicloAnterior: Int
-)
+import com.tgpmoraes.controledespesas.domain.ciclos.HistoricoCiclos
+import com.tgpmoraes.controledespesas.domain.ciclos.MudancaCiclo
+import com.tgpmoraes.controledespesas.domain.util.MesRef
 
 /**
  * Histórico do dia de início de ciclo de cada fonte (cartão), por mês.
  *
  * Coleção "ciclosFonte" no Firestore, um documento por fonte+ano+mês, com
  * id previsível "{fonteId}_{ano}_{mes com 2 dígitos}" (evita duplicidade).
+ * Regras do cálculo em CiclosCartao.
  *
- * Fluxo pensado para uso sem tela: quando o mês vira, [garantirCiclo] cria
- * automaticamente a linha do novo mês repetindo o dia do mês anterior; ao
- * saber o novo dia informado pela operadora do cartão, basta editar esse
- * documento direto no Firestore.
+ * Consultar não grava: as telas leem o histórico inteiro e calculam o dia
+ * de cada mês em memória. Só a tela Cartões ([aplicarMudanca]) e o
+ * fechamento mensal (Cloud Functions) gravam documentos.
  */
 class CicloFonteRepository {
 
     private val db = FirebaseFirestore.getInstance()
     private val colecao = db.collection("ciclosFonte")
 
-    private fun docId(fonteId: String, ano: Int, mes: Int): String {
-        val mesFormatado = mes.toString().padStart(2, '0')
-        return "${fonteId}_${ano}_$mesFormatado"
-    }
-
-    fun buscarCiclo(
-        fonteId: String,
-        ano: Int,
-        mes: Int,
-        callback: (CicloFonte?) -> Unit
-    ) {
-        colecao.document(docId(fonteId, ano, mes))
-            .get()
-            .addOnSuccessListener { doc ->
-                if (doc.exists()) {
-                    callback(
-                        CicloFonte(
-                            id = doc.id,
-                            fonteId = doc.getString("fonteId") ?: fonteId,
-                            ano = (doc.getLong("ano") ?: ano.toLong()).toInt(),
-                            mes = (doc.getLong("mes") ?: mes.toLong()).toInt(),
-                            diaInicioCiclo = (doc.getLong("diaInicioCiclo") ?: 1L).toInt()
-                        )
-                    )
-                } else {
-                    callback(null)
-                }
-            }
-            .addOnFailureListener { callback(null) }
-    }
-
-    private fun salvarCiclo(
-        fonteId: String,
-        ano: Int,
-        mes: Int,
-        diaInicioCiclo: Int,
-        callback: (CicloFonte) -> Unit
-    ) {
-        val dados = mapOf(
-            "fonteId" to fonteId,
-            "ano" to ano,
-            "mes" to mes,
-            "diaInicioCiclo" to diaInicioCiclo
-        )
-
-        val resultado = CicloFonte(
-            id = docId(fonteId, ano, mes),
-            fonteId = fonteId,
-            ano = ano,
-            mes = mes,
-            diaInicioCiclo = diaInicioCiclo
-        )
-
-        colecao.document(docId(fonteId, ano, mes))
-            .set(dados)
-            .addOnSuccessListener { callback(resultado) }
-            .addOnFailureListener { callback(resultado) }
-    }
-
     /**
-     * Garante que exista uma linha de ciclo para fonteId/ano/mes.
-     * Se não existir:
-     *  - repete o diaInicioCiclo do mês anterior, se já houver histórico;
-     *  - senão (primeira vez / migração), usa o fonte.diaInicioCiclo atual
-     *    como valor inicial daquele mês.
+     * Lê todos os documentos de ciclosFonte. Se a leitura falhar, devolve
+     * um histórico vazio (cada cartão usa o dia da própria fonte).
      */
-    fun garantirCiclo(
-        fonte: Fonte,
-        ano: Int,
-        mes: Int,
-        callback: (CicloFonte) -> Unit
-    ) {
-        val diaFallback = fonte.diaInicioCiclo ?: return
-
-        buscarCiclo(fonte.id, ano, mes) { existente ->
-            if (existente != null) {
-                callback(existente)
-                return@buscarCiclo
-            }
-
-            val anoAnterior = if (mes == 1) ano - 1 else ano
-            val mesAnterior = if (mes == 1) 12 else mes - 1
-
-            buscarCiclo(fonte.id, anoAnterior, mesAnterior) { anterior ->
-                salvarCiclo(fonte.id, ano, mes, anterior?.diaInicioCiclo ?: diaFallback, callback)
-            }
-        }
-    }
-
-    /**
-     * Calcula o período (início, fim) do ciclo de fatura de uma fonte de
-     * cartão para ano/mes: o dia registrado no PRÓPRIO mês fecha o ciclo, e
-     * o dia registrado no mês ANTERIOR abre — assim, se o dia mudar de um
-     * mês para o outro, os meses passados continuam usando o dia vigente
-     * na época.
-     */
-    fun buscarPeriodoCiclo(
-        fonte: Fonte,
-        ano: Int,
-        mes: Int,
-        callback: (PeriodoCiclo) -> Unit
-    ) {
-        if (fonte.diaInicioCiclo == null) return
-
-        val anoAnterior = if (mes == 1) ano - 1 else ano
-        val mesAnterior = if (mes == 1) 12 else mes - 1
-
-        garantirCiclo(fonte, ano, mes) { cicloAtual ->
-            garantirCiclo(fonte, anoAnterior, mesAnterior) { cicloAnterior ->
-                val (inicio, fim) = DateUtils.calcularPeriodoCiclo(
-                    diaFimCiclo = cicloAtual.diaInicioCiclo,
-                    diaInicioCicloAnterior = cicloAnterior.diaInicioCiclo,
-                    ano = ano,
-                    mes = mes
-                )
+    fun carregarHistorico(callback: (HistoricoCiclos) -> Unit) {
+        colecao.get()
+            .addOnSuccessListener { snapshot ->
                 callback(
-                    PeriodoCiclo(
-                        inicio = inicio,
-                        fim = fim,
-                        diaFimCiclo = cicloAtual.diaInicioCiclo,
-                        diaInicioCicloAnterior = cicloAnterior.diaInicioCiclo
-                    )
+                    montarHistorico(snapshot.documents.map { it.id to it.data.orEmpty() })
                 )
             }
+            .addOnFailureListener {
+                Log.w("CicloFonte", "Falha ao ler ciclosFonte; usando o dia das fontes", it)
+                callback(HistoricoCiclos())
+            }
+    }
+
+    /**
+     * Grava a mudança em um único lote: os documentos de ciclosFonte e,
+     * se for o caso, o novo fontes.diaInicioCiclo.
+     */
+    fun aplicarMudanca(
+        fonteId: String,
+        mudanca: MudancaCiclo,
+        onConcluido: (erro: Exception?) -> Unit
+    ) {
+        val lote = db.batch()
+        for ((mes, dia) in mudanca.ciclos) {
+            lote.set(
+                colecao.document(docId(fonteId, mes)),
+                mapOf(
+                    "fonteId" to fonteId,
+                    "ano" to mes.ano,
+                    "mes" to mes.mes,
+                    "diaInicioCiclo" to dia
+                )
+            )
+        }
+        mudanca.novoDiaFonte?.let {
+            lote.update(db.collection("fontes").document(fonteId), "diaInicioCiclo", it)
+        }
+        lote.commit()
+            .addOnSuccessListener { onConcluido(null) }
+            .addOnFailureListener { onConcluido(it) }
+    }
+
+    companion object {
+        fun docId(fonteId: String, mes: MesRef): String =
+            "${fonteId}_${mes.ano}_${mes.mes.toString().padStart(2, '0')}"
+
+        private val padraoId = Regex("""^(.+)_(\d{4})_(\d{2})$""")
+
+        /**
+         * Monta o histórico a partir de (id, dados). Usa os campos do
+         * documento e, se faltarem, o formato do id.
+         */
+        fun montarHistorico(documentos: List<Pair<String, Map<String, Any?>>>): HistoricoCiclos {
+            val porFonte = mutableMapOf<String, MutableMap<MesRef, Int>>()
+            for ((id, d) in documentos) {
+                val partes = padraoId.matchEntire(id)?.groupValues
+                val fonteId = d["fonteId"] as? String ?: partes?.get(1) ?: continue
+                val ano = (d["ano"] as? Number)?.toInt() ?: partes?.get(2)?.toInt() ?: continue
+                val mes = (d["mes"] as? Number)?.toInt() ?: partes?.get(3)?.toInt() ?: continue
+                val dia = (d["diaInicioCiclo"] as? Number)?.toInt() ?: continue
+                if (mes !in 1..12 || dia !in 1..31) continue
+                porFonte.getOrPut(fonteId) { mutableMapOf() }[MesRef(ano, mes)] = dia
+            }
+            return HistoricoCiclos(porFonte)
         }
     }
 }

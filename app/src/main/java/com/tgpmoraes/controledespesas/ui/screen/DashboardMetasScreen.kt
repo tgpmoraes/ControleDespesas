@@ -2,6 +2,7 @@ package com.tgpmoraes.controledespesas.ui.screen
 
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +16,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +48,9 @@ fun DashboardMetasScreen(
     // mes de 1 a 12 (o seletor interno usa 0 a 11)
     onVerLista: (ano: Int, mes: Int, classificacao: String?) -> Unit,
     onVerConsolidado: (ano: Int, mes: Int) -> Unit,
+    onVerReceitas: (ano: Int, mes: Int) -> Unit,
+    onVerPlanejamento: () -> Unit,
+    onVerCartoes: () -> Unit,
     viewModel: DashboardMetasViewModel = viewModel()
 ) {
 
@@ -99,6 +106,36 @@ fun DashboardMetasScreen(
                     imageVector = Icons.Default.PieChart,
                     contentDescription = "Consolidado por fontes"
                 )
+            }
+
+            Box {
+                var menuAberto by remember { mutableStateOf(false) }
+                IconButton(onClick = { menuAberto = true }) {
+                    Icon(imageVector = Icons.Default.MoreVert, contentDescription = "Mais opções")
+                }
+                DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Receitas") },
+                        onClick = {
+                            menuAberto = false
+                            onVerReceitas(anoSelecionado, mesSelecionado + 1)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Planejamento") },
+                        onClick = {
+                            menuAberto = false
+                            onVerPlanejamento()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Cartões") },
+                        onClick = {
+                            menuAberto = false
+                            onVerCartoes()
+                        }
+                    )
+                }
             }
         }
 

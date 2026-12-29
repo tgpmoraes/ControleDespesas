@@ -9,6 +9,7 @@ import {
   ResumoGastos,
   calcularPeriodo,
   calcularPeriodoCiclo,
+  diaCicloVigente,
   filtrarDespesasDoPeriodo,
   idFechamento,
   lerRegistroFechamento,
@@ -699,5 +700,80 @@ describe("meta vigente", () => {
     const nov = registro(estado, "A", 2026, 11);
     assert.equal(nov?.saldoInicial, 500);
     assert.equal(nov?.metaCreditada, 800);
+  });
+});
+
+// ---------------------------------------------------------------------
+// Ciclo dos cartões. Os mesmos casos estão em CiclosCartaoTest.kt.
+// ---------------------------------------------------------------------
+
+/**
+ * @param {number} instante - Instante em ms (TZ=UTC nos testes)
+ * @return {string} Data "AAAA-MM-DD"
+ */
+function dataIso(instante: number): string {
+  return new Date(instante).toISOString().slice(0, 10);
+}
+
+describe("ciclo dos cartões (mesmos casos do app)", () => {
+  // [ano, mes, diaFim (dia de M), diaInicio (dia de M-1), início, fim]
+  // O fim é exclusivo: a fatura termina no dia anterior.
+  const casos: [number, number, number, number, string, string][] = [
+    [2027, 1, 5, 28, "2026-12-28", "2027-01-05"],
+    [2026, 11, 10, 10, "2026-10-10", "2026-11-10"],
+    [2027, 1, 15, 15, "2026-12-15", "2027-01-15"],
+    [2027, 2, 31, 31, "2027-01-31", "2027-02-28"],
+    [2027, 3, 30, 30, "2027-02-28", "2027-03-30"],
+    [2027, 3, 31, 29, "2027-02-28", "2027-03-31"],
+    [2028, 2, 30, 30, "2028-01-30", "2028-02-29"],
+    [2028, 3, 29, 29, "2028-02-29", "2028-03-29"],
+    [2027, 5, 31, 31, "2027-04-30", "2027-05-31"],
+  ];
+
+  for (const [ano, mes, diaFim, diaInicio, inicio, fim] of casos) {
+    test(`${mes}/${ano} com dias ${diaInicio} e ${diaFim}`, () => {
+      const p = calcularPeriodoCiclo(ano, mes, diaFim, diaInicio);
+      assert.equal(dataIso(p.inicio), inicio);
+      assert.equal(dataIso(p.fim), fim);
+    });
+  }
+
+  test("dias de 1 a 28 continuam com o resultado de antes", () => {
+    for (let dia = 1; dia <= 28; dia++) {
+      for (const [ano, mes] of [[2026, 1], [2026, 3], [2027, 1], [2028, 3]]) {
+        const p = calcularPeriodoCiclo(ano, mes, dia, dia);
+        assert.equal(p.fim, Date.UTC(ano, mes - 1, dia));
+        assert.equal(p.inicio, Date.UTC(ano, mes - 2, dia));
+      }
+    }
+  });
+
+  test("faturas seguidas não repetem nem pulam dia", () => {
+    const dias = [31, 30, 5, 29, 31];
+    let anterior = calcularPeriodoCiclo(2027, 1, dias[0], 20);
+    for (let i = 1; i < dias.length; i++) {
+      const atual = calcularPeriodoCiclo(2027, 1 + i, dias[i], dias[i - 1]);
+      assert.equal(atual.inicio, anterior.fim);
+      anterior = atual;
+    }
+  });
+
+  test("débito com dia de ciclo também usa o último dia do mês", () => {
+    assert.equal(dataIso(calcularPeriodo(2027, 2, 31).fim), "2027-02-28");
+  });
+
+  test("meses sem documento usam o último dia conhecido", () => {
+    const historico = [
+      {ano: 2026, mes: 10, diaInicioCiclo: 10},
+      {ano: 2027, mes: 1, diaInicioCiclo: 5},
+    ];
+    const dia = (ano: number, mes: number) =>
+      diaCicloVigente(historico, 20, {ano, mes});
+
+    assert.equal(dia(2026, 9), 20);
+    assert.equal(dia(2026, 10), 10);
+    assert.equal(dia(2026, 12), 10);
+    assert.equal(dia(2027, 1), 5);
+    assert.equal(dia(2027, 6), 5);
   });
 });

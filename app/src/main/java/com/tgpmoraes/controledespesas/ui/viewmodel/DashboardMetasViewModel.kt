@@ -10,6 +10,7 @@ import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.ContaCorrenteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.data.repository.ReceitaRepository
+import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
 import com.tgpmoraes.controledespesas.domain.metas.Disponivel
 import com.tgpmoraes.controledespesas.domain.metas.PainelMetas
 import com.tgpmoraes.controledespesas.domain.metas.TipoMes
@@ -68,76 +69,23 @@ class DashboardMetasViewModel : ViewModel() {
         val fontes = fontes ?: return
         val classificacoes = classificacoes ?: return
 
-        val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
+        // Lê o histórico de ciclos a cada carga (sem gravar), para refletir
+        // mudanças feitas na tela Cartões.
+        cicloFonteRepository.carregarHistorico { historico ->
+            if (carga != cargaAtual) return@carregarHistorico
+            val periodos = PeriodosDoMes.calcular(fontes, historico, MesRef(ano, mes))
 
-        val fontesCartao = fontes.filter { it.diaInicioCiclo != null }
+            repository.buscarDespesasDoPeriodo(periodos.inicioBusca, periodos.fimBusca, null) { despesas ->
+                if (carga != cargaAtual) return@buscarDespesasDoPeriodo
 
-        if (fontesCartao.isEmpty()) {
-            carregarComPeriodos(
-                carga, ano, mes, fontes, classificacoes, inicioMes, fimMes, emptyMap()
-            )
-            return
-        }
+                val despesasValidas = despesas.filter { periodos.contem(it) }
 
-        val ciclosPorFonte = mutableMapOf<String, Pair<Long, Long>>()
-        var processadas = 0
-
-        for (fonte in fontesCartao) {
-            cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
-                if (carga != cargaAtual) return@buscarPeriodoCiclo
-
-                ciclosPorFonte[fonte.id] = periodo.inicio to periodo.fim
-                processadas++
-
-                if (processadas == fontesCartao.size) {
-                    carregarComPeriodos(
-                        carga, ano, mes, fontes, classificacoes, inicioMes, fimMes, ciclosPorFonte
+                buscarDisponiveis(ano, mes) { disponivel ->
+                    if (carga != cargaAtual) return@buscarDisponiveis
+                    _metas.value = PainelMetas.montarMetas(
+                        classificacoes, despesasValidas, MesRef(ano, mes), disponivel
                     )
                 }
-            }
-        }
-    }
-
-    private fun carregarComPeriodos(
-        carga: Int,
-        ano: Int,
-        mes: Int,
-        fontes: List<Fonte>,
-        classificacoes: List<Classificacao>,
-        inicioMes: Long,
-        fimMes: Long,
-        ciclosPorFonte: Map<String, Pair<Long, Long>>
-    ) {
-
-        val inicioBusca = listOf(
-            inicioMes,
-            ciclosPorFonte.values.minOfOrNull { it.first }
-        ).filterNotNull().minOrNull()!!
-
-        val fimBusca = listOf(
-            fimMes,
-            ciclosPorFonte.values.maxOfOrNull { it.second }
-        ).filterNotNull().maxOrNull()!!
-
-        repository.buscarDespesasDoPeriodo(inicioBusca, fimBusca, null) { despesas ->
-            if (carga != cargaAtual) return@buscarDespesasDoPeriodo
-
-            val despesasValidas = despesas.filter { despesa ->
-                val fonte = fontes.find { it.id == despesa.fonteId }
-                when (fonte?.diaInicioCiclo) {
-                    null -> despesa.data >= inicioMes && despesa.data < fimMes
-                    else -> {
-                        val (inicio, fim) = ciclosPorFonte[fonte.id] ?: return@filter false
-                        despesa.data >= inicio && despesa.data < fim
-                    }
-                }
-            }
-
-            buscarDisponiveis(ano, mes) { disponivel ->
-                if (carga != cargaAtual) return@buscarDisponiveis
-                _metas.value = PainelMetas.montarMetas(
-                    classificacoes, despesasValidas, MesRef(ano, mes), disponivel
-                )
             }
         }
     }
