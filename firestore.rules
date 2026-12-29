@@ -33,6 +33,14 @@ service cloud.firestore {
       allow read, write: if request.auth != null;
     }
 
+    // Histórico do fechamento mensal (um documento por classificação e
+    // mês). Só as Cloud Functions gravam aqui, pelo Admin SDK, que não
+    // passa por estas regras; o app apenas lê.
+    match /fechamentos/{id} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
     // Qualquer coleção não listada acima fica bloqueada por padrão.
     // Ao criar uma nova coleção no app, adicione uma regra específica
     // para ela aqui.

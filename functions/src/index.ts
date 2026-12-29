@@ -2,6 +2,25 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {logger} from "firebase-functions";
 import * as admin from "firebase-admin";
+import {
+  ClassificacaoFechamento,
+  ContaCorrente,
+  DespesaFechamento,
+  ErroFechamento,
+  FonteFechamento,
+  FUSO_PADRAO,
+  Periodo,
+  RegistroFechamento,
+  calcularPeriodo,
+  calcularPeriodoCiclo,
+  filtrarDespesasDoPeriodo,
+  idFechamento,
+  intervaloDeBusca,
+  mesAnterior,
+  mesNoFuso,
+  planejarFechamento,
+  somarGastos,
+} from "./fechamento";
 
 admin.initializeApp();
 
@@ -71,39 +90,6 @@ export const gerarDespesasRecorrentesMensal = onSchedule(
 );
 
 /**
- * Calcula o período de início e fim para um mês/fonte usando um único dia
- * (sem histórico). Usado apenas para fontes de débito (diaInicioCiclo nulo).
- * @param {number} ano - Ano do período
- * @param {number} mes - Mês do período (1..12)
- * @param {number | null} diaInicioCiclo - Dia de início do ciclo da fonte
- * @return {{inicio: number, fim: number}} Período calculado em milissegundos
- */
-function calcularPeriodo(
-  ano: number,
-  mes: number,
-  diaInicioCiclo: number | null
-): {inicio: number; fim: number} {
-  const inicioDate = new Date();
-  const fimDate = new Date();
-
-  if (diaInicioCiclo == null) {
-    inicioDate.setFullYear(ano, mes - 1, 1);
-    inicioDate.setHours(0, 0, 0, 0);
-
-    fimDate.setTime(inicioDate.getTime());
-    fimDate.setMonth(fimDate.getMonth() + 1);
-  } else {
-    fimDate.setFullYear(ano, mes - 1, diaInicioCiclo);
-    fimDate.setHours(0, 0, 0, 0);
-
-    inicioDate.setTime(fimDate.getTime());
-    inicioDate.setMonth(inicioDate.getMonth() - 1);
-  }
-
-  return {inicio: inicioDate.getTime(), fim: fimDate.getTime()};
-}
-
-/**
  * Histórico de diaInicioCiclo por fonte/ano/mes, na coleção "ciclosFonte".
  * Espelha exatamente o CicloFonteRepository.kt do Android: cada mês tem sua
  * própria linha, então mudar o dia hoje não recalcula meses já fechados.
@@ -162,6 +148,7 @@ async function garantirCicloFonte(
   return dia;
 }
 
+
 /**
  * Calcula o período (início, fim) de uma fonte para ano/mes usando o
  * histórico em "ciclosFonte": o dia do PRÓPRIO mês fecha o ciclo, e o dia
@@ -171,88 +158,110 @@ async function garantirCicloFonte(
  * @param {number | null} diaInicioCicloFonte - diaInicioCiclo atual da fonte
  * @param {number} ano - Ano do período
  * @param {number} mes - Mês do período (1..12)
- * @return {Promise<{inicio: number, fim: number}>} Período calculado
+ * @return {Promise<Periodo>} Período calculado
  */
 async function calcularPeriodoComHistorico(
   fonteId: string,
   diaInicioCicloFonte: number | null,
   ano: number,
   mes: number
-): Promise<{inicio: number; fim: number}> {
+): Promise<Periodo> {
   if (diaInicioCicloFonte == null) {
     return calcularPeriodo(ano, mes, null);
   }
 
-  const anoAnterior = mes === 1 ? ano - 1 : ano;
-  const mesAnterior = mes === 1 ? 12 : mes - 1;
+  const anterior = mesAnterior({ano, mes});
 
   const diaFim = await garantirCicloFonte(
     fonteId, diaInicioCicloFonte, ano, mes
   );
   const diaInicio = await garantirCicloFonte(
-    fonteId, diaInicioCicloFonte, anoAnterior, mesAnterior
+    fonteId, diaInicioCicloFonte, anterior.ano, anterior.mes
   );
 
-  const fimDate = new Date();
-  fimDate.setFullYear(ano, mes - 1, diaFim);
-  fimDate.setHours(0, 0, 0, 0);
-
-  const inicioDate = new Date();
-  inicioDate.setTime(fimDate.getTime());
-  inicioDate.setMonth(inicioDate.getMonth() - 1);
-  inicioDate.setDate(diaInicio);
-  inicioDate.setHours(0, 0, 0, 0);
-
-  return {inicio: inicioDate.getTime(), fim: fimDate.getTime()};
+  return calcularPeriodoCiclo(ano, mes, diaFim, diaInicio);
 }
 
 /**
- * Fecha um mês específico: soma as despesas de cada fonte no período de
- * ciclo correspondente (usando o histórico em "ciclosFonte") e atualiza o
- * saldo acumulado de cada classificação em "conta_corrente".
+ * Converte um documento de "fechamentos" no tipo usado pelo cálculo.
+ * @param {admin.firestore.DocumentSnapshot} doc - Documento lido
+ * @return {RegistroFechamento} Registro validado
+ */
+function lerRegistro(
+  doc: admin.firestore.DocumentSnapshot
+): RegistroFechamento {
+  const d = doc.data() ?? {};
+  const numeros = [
+    "ano", "mes", "saldoInicial", "gasto",
+    "metaCreditada", "saldoFinal", "fechadoEm",
+  ];
+  for (const campo of numeros) {
+    if (typeof d[campo] !== "number" || !Number.isFinite(d[campo])) {
+      throw new ErroFechamento(
+        "failed-precondition",
+        `Registro fechamentos/${doc.id} com o campo '${campo}' inválido. ` +
+        "Corrija o documento antes de reprocessar."
+      );
+    }
+  }
+
+  const registro: RegistroFechamento = {
+    classificacaoId: String(d.classificacaoId ?? ""),
+    ano: d.ano,
+    mes: d.mes,
+    saldoInicial: d.saldoInicial,
+    gasto: d.gasto,
+    metaCreditada: d.metaCreditada,
+    saldoFinal: d.saldoFinal,
+    fechadoEm: d.fechadoEm,
+  };
+  if (typeof d.reprocessadoEm === "number") {
+    registro.reprocessadoEm = d.reprocessadoEm;
+  }
+  return registro;
+}
+
+/**
+ * Fecha (ou reprocessa) um mês específico, seguindo a convenção descrita
+ * em fechamento.ts:
  *
- * Extraído para uma função própria (em vez de só existir dentro do
- * schedule) para poder ser chamado tanto automaticamente (todo dia 1º,
- * fechando o mês anterior) quanto manualmente, via
- * [reprocessarFechamentoMensal], depois de corrigir um diaInicioCiclo em
- * "ciclosFonte" que só ficou disponível (pela operadora do cartão) depois
- * do fechamento automático já ter rodado.
+ *   saldoFinal = saldoInicial(M) - gasto(M) + metaCreditada
+ *
+ * Soma as despesas de cada fonte no período de ciclo correspondente
+ * (usando o histórico em "ciclosFonte"), grava um registro por
+ * classificação em "fechamentos" e atualiza "conta_corrente".
+ *
+ * É idempotente: se o mês já tiver registro, só recalcula o gasto e
+ * propaga a diferença (veja planejarFechamento). Leituras e gravações de
+ * saldos e fechamentos acontecem em uma única transação.
+ *
+ * Usada pelo agendamento do dia 1º (mês anterior) e por
+ * [reprocessarFechamentoMensal].
  * @param {number} ano - Ano do mês a fechar
  * @param {number} mes - Mês a fechar (1..12)
- * @return {Promise<{despesasConsideradas: number,
- *   classificacoesAtualizadas: number}>} Resumo da execução
+ * @param {number} agora - Instante da execução, em ms
+ * @return {Promise<object>} Resumo da execução
  */
 async function executarFechamentoMensal(
   ano: number,
-  mes: number
+  mes: number,
+  agora: number = Date.now()
 ): Promise<{
+  modo: "fechamento" | "reprocessamento";
   despesasConsideradas: number;
   classificacoesAtualizadas: number;
+  registrosGravados: number;
 }> {
   logger.info(`Fechando mês: ${mes}/${ano}`);
 
   const fontesSnap = await db.collection("fontes").get();
-  const fontes = fontesSnap.docs.map((doc) => ({
+  const fontes: FonteFechamento[] = fontesSnap.docs.map((doc) => ({
     id: doc.id,
     diaInicioCiclo:
       (doc.data().diaInicioCiclo as number) ?? null,
   }));
 
-  const classSnap = await db.collection("classificacoes").get();
-  const classificacoes = classSnap.docs.map((doc) => ({
-    id: doc.id,
-    metaMensal: doc.data().metaMensal as number,
-  }));
-
-  logger.info(
-    `Fontes: ${fontes.length} | ` +
-    `Classificações: ${classificacoes.length}`
-  );
-
-  const periodosPorFonte = new Map<
-    string, {inicio: number; fim: number}
-  >();
-
+  const periodosPorFonte = new Map<string, Periodo>();
   for (const fonte of fontes) {
     const periodo = await calcularPeriodoComHistorico(
       fonte.id, fonte.diaInicioCiclo, ano, mes
@@ -261,127 +270,122 @@ async function executarFechamentoMensal(
   }
 
   const periodoFallback = calcularPeriodo(ano, mes, null);
-
-  const todosPeriodos = Array.from(periodosPorFonte.values());
-
-  const inicioGlobal =
-    todosPeriodos.length > 0 ?
-      Math.min(...todosPeriodos.map((p) => p.inicio)) :
-      periodoFallback.inicio;
-
-  const fimGlobal =
-    todosPeriodos.length > 0 ?
-      Math.max(...todosPeriodos.map((p) => p.fim)) :
-      periodoFallback.fim;
+  const busca = intervaloDeBusca(periodosPorFonte, periodoFallback);
 
   const despesasSnap = await db
     .collection("despesas")
-    .where("data", ">=", inicioGlobal)
-    .where("data", "<", fimGlobal)
+    .where("data", ">=", busca.inicio)
+    .where("data", "<", busca.fim)
     .get();
 
   logger.info(
+    `Fontes: ${fontes.length} | ` +
     `Despesas encontradas no período global: ${despesasSnap.size}`
   );
 
-  const despesas = despesasSnap.docs.map((doc) => ({
-    classificacaoId: doc.data().classificacaoId as string | null,
-    fonteId: doc.data().fonteId as string | null,
-    valor: doc.data().valor as number,
+  const despesas: DespesaFechamento[] = despesasSnap.docs.map((doc) => ({
+    classificacaoId: (doc.data().classificacaoId as string | null) ?? null,
+    fonteId: (doc.data().fonteId as string | null) ?? null,
+    valor: doc.data().valor,
     data: doc.data().data as number,
   }));
 
-  const despesasValidas = despesas.filter((despesa) => {
-    const fonte = fontes.find((f) => f.id === despesa.fonteId);
-
-    const periodo = fonte?.diaInicioCiclo != null ?
-      periodosPorFonte.get(fonte.id) ?? periodoFallback :
-      periodoFallback;
-
-    return despesa.data >= periodo.inicio &&
-      despesa.data < periodo.fim;
-  });
+  const despesasValidas = filtrarDespesasDoPeriodo(
+    despesas, fontes, periodosPorFonte, periodoFallback
+  );
+  const gastos = somarGastos(despesasValidas);
 
   logger.info(
     `Despesas válidas após filtro de ciclo: ${despesasValidas.length}`
   );
 
-  const totalPorClassificacao = new Map<string, number>();
-  for (const despesa of despesasValidas) {
-    const chave = despesa.classificacaoId ?? "sem_classificacao";
-    totalPorClassificacao.set(
-      chave,
-      (totalPorClassificacao.get(chave) ?? 0) + despesa.valor
+  const anterior = mesAnterior({ano, mes});
+
+  const plano = await db.runTransaction(async (t) => {
+    const classSnap = await t.get(db.collection("classificacoes"));
+    const contasSnap = await t.get(db.collection("conta_corrente"));
+    const registrosSnap = await t.get(
+      db.collection("fechamentos").where("ano", ">=", anterior.ano)
+    );
+    const algumSnap = await t.get(db.collection("fechamentos").limit(1));
+
+    const classificacoes: ClassificacaoFechamento[] = classSnap.docs.map(
+      (doc) => ({id: doc.id, metaMensal: doc.data().metaMensal})
+    );
+
+    const contas = new Map<string, ContaCorrente>();
+    for (const doc of contasSnap.docs) {
+      contas.set(doc.id, {
+        saldo: doc.data().saldo,
+        ultimoFechamento: doc.data().ultimoFechamento,
+      });
+    }
+
+    const resultado = planejarFechamento({
+      ano,
+      mes,
+      agora,
+      classificacoes,
+      contas,
+      registros: registrosSnap.docs.map(lerRegistro),
+      existeAlgumRegistro: !algumSnap.empty,
+      gastos,
+    });
+
+    for (const registro of resultado.registros) {
+      t.set(
+        db.collection("fechamentos").doc(
+          idFechamento(registro.classificacaoId, registro.ano, registro.mes)
+        ),
+        registro
+      );
+    }
+
+    for (const conta of resultado.contas) {
+      t.set(
+        db.collection("conta_corrente").doc(conta.classificacaoId),
+        conta,
+        {merge: true}
+      );
+    }
+
+    return resultado;
+  });
+
+  for (const detalhe of plano.detalhes) logger.info(detalhe);
+  for (const aviso of plano.avisos) logger.warn(aviso);
+
+  if (plano.semClassificacao.quantidade > 0) {
+    logger.warn(
+      `${plano.semClassificacao.quantidade} despesa(s) sem classificação ` +
+      `(ou com classificação inexistente) em ${mes}/${ano}, total ` +
+      `R$ ${plano.semClassificacao.total}: não entram em nenhum saldo.`
     );
   }
-
-  const batch = db.batch();
-  const agora = Date.now();
-
-  for (const classificacao of classificacoes) {
-    const totalGasto =
-      totalPorClassificacao.get(classificacao.id) ?? 0;
-
-    const contaRef = db
-      .collection("conta_corrente")
-      .doc(classificacao.id);
-
-    const contaSnap = await contaRef.get();
-    const saldoAtual: number = contaSnap.exists ?
-      (contaSnap.data()?.saldo as number) ?? 0 :
-      0;
-
-    const novoSaldo =
-      saldoAtual + classificacao.metaMensal - totalGasto;
-
-    logger.info(
-      `Classificação ${classificacao.id}: ` +
-      `saldo anterior=${saldoAtual} | ` +
-      `meta=${classificacao.metaMensal} | ` +
-      `gasto=${totalGasto} | ` +
-      `novo saldo=${novoSaldo}`
-    );
-
-    batch.set(
-      contaRef,
-      {
-        classificacaoId: classificacao.id,
-        saldo: novoSaldo,
-        ultimoFechamento: agora,
-      },
-      {merge: true}
-    );
-  }
-
-  await batch.commit();
 
   return {
+    modo: plano.modo,
     despesasConsideradas: despesasValidas.length,
-    classificacoesAtualizadas: classificacoes.length,
+    classificacoesAtualizadas: plano.contas.length,
+    registrosGravados: plano.registros.length,
   };
 }
 
 export const fecharMesContaCorrente = onSchedule(
   {
     schedule: "30 3 1 * *",
-    timeZone: "America/Sao_Paulo",
+    timeZone: FUSO_PADRAO,
     region: "us-central1",
   },
   async () => {
     logger.info("Início da execução: fecharMesContaCorrente");
 
     try {
-      const agora = new Date();
-
-      const anoFechado =
-        agora.getMonth() === 0 ?
-          agora.getFullYear() - 1 :
-          agora.getFullYear();
-      const mesFechado =
-        agora.getMonth() === 0 ? 12 : agora.getMonth();
+      const agora = Date.now();
+      const fechado = mesAnterior(mesNoFuso(agora));
 
       const resultado = await executarFechamentoMensal(
-        anoFechado, mesFechado
+        fechado.ano, fechado.mes, agora
       );
 
       logger.info(
@@ -402,11 +406,22 @@ export const fecharMesContaCorrente = onSchedule(
 );
 
 /**
- * Reprocessa manualmente o fechamento de um mês específico (recalcula o
- * saldo em "conta_corrente" a partir das despesas e do histórico em
- * "ciclosFonte"). Use depois de corrigir um diaInicioCiclo que ainda
- * estava "no chute" (copiado do mês anterior) quando o fechamento
- * automático do dia 1º já tinha rodado.
+ * Fecha ou reprocessa manualmente um mês específico.
+ *
+ * - Mês já fechado por esta versão (há registros em "fechamentos"):
+ *   recalcula o gasto a partir das despesas e do histórico em
+ *   "ciclosFonte", mantendo o saldo inicial e a meta creditada gravados.
+ *   A diferença no saldo final é somada aos meses seguintes e ao
+ *   conta_corrente.saldo, preservando ajustes manuais. Rodar de novo sem
+ *   mudanças não altera nenhum saldo.
+ * - Mês ainda não fechado: faz o primeiro fechamento, desde que o mês já
+ *   tenha terminado e seja o seguinte ao último fechado (útil quando o
+ *   agendamento do dia 1º falhou).
+ * - Mês fechado pela versão antiga (sem registro em "fechamentos"):
+ *   recusado com "failed-precondition", sem gravar nada.
+ *
+ * Uso típico: depois de corrigir um diaInicioCiclo em "ciclosFonte" que
+ * ainda estava "no chute" quando o fechamento automático rodou.
  *
  * Chame pelo painel do Firebase Console:
  * Functions > reprocessarFechamentoMensal
@@ -422,6 +437,7 @@ export const reprocessarFechamentoMensal = onCall(
     if (
       typeof ano !== "number" ||
       typeof mes !== "number" ||
+      !Number.isInteger(ano) || !Number.isInteger(mes) ||
       mes < 1 || mes > 12
     ) {
       throw new HttpsError(
@@ -433,13 +449,21 @@ export const reprocessarFechamentoMensal = onCall(
 
     logger.info(`Reprocessamento manual solicitado para ${mes}/${ano}`);
 
-    const resultado = await executarFechamentoMensal(ano, mes);
+    try {
+      const resultado = await executarFechamentoMensal(ano, mes);
 
-    return {
-      ok: true,
-      ano,
-      mes,
-      ...resultado,
-    };
+      return {
+        ok: true,
+        ano,
+        mes,
+        ...resultado,
+      };
+    } catch (error) {
+      if (error instanceof ErroFechamento) {
+        logger.warn(`Fechamento de ${mes}/${ano} recusado: ${error.message}`);
+        throw new HttpsError(error.codigo, error.message);
+      }
+      throw error;
+    }
   }
 );
