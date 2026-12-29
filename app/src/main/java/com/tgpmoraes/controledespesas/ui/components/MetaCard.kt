@@ -7,16 +7,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.tgpmoraes.controledespesas.data.model.MetaResumo
+import com.tgpmoraes.controledespesas.domain.util.ValorUtils.formatarMoeda
+import kotlin.math.abs
 
 @Composable
 fun MetaCard(
     meta: MetaResumo,
     onClick: (String) -> Unit
 ) {
-    val percentual = meta.percentual.toFloat()
-    val progressoNormalizado = percentual.coerceAtMost(1f)
-
-    val corProgresso = if (percentual > 1f) {
+    // A cor depende só de estar estourado (restante < 0), não do
+    // percentual: com disponível zero ou negativo não há percentual.
+    val corDestaque = if (meta.estourado) {
         MaterialTheme.colorScheme.error
     } else {
         MaterialTheme.colorScheme.primary
@@ -41,23 +42,37 @@ fun MetaCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             LinearProgressIndicator(
-                progress = progressoNormalizado,
-                color = corProgresso,
+                progress = { meta.progresso },
+                color = corDestaque,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            val percentual = meta.percentual
+            val textoValores = buildString {
+                append(formatarMoeda(meta.totalGasto))
+                append(" / ")
+                append(formatarMoeda(meta.saldoDisponivel))
+                if (percentual != null) {
+                    append(" (%.0f%%)".format(percentual * 100))
+                }
+            }
+
             Text(
-                text = "R$ %.2f / R$ %.2f (%.0f%%)"
-                    .format(
-                        meta.totalGasto,
-                        meta.saldoDisponivel,  // <- era meta.metaMensal
-                        meta.percentual * 100
-                    ),
+                text = textoValores,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (meta.percentual > 1f)
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = if (meta.estourado)
+                    "Estourado em ${formatarMoeda(abs(meta.restante))}"
+                else
+                    "Resta ${formatarMoeda(meta.restante)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (meta.estourado)
                     MaterialTheme.colorScheme.error
                 else
                     MaterialTheme.colorScheme.onSurface
@@ -65,5 +80,3 @@ fun MetaCard(
         }
     }
 }
-
-
