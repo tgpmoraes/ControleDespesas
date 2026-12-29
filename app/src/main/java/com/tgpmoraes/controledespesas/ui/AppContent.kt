@@ -3,6 +3,7 @@ package com.tgpmoraes.controledespesas.ui
 import androidx.compose.runtime.*
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.repository.FonteRepository
+import com.tgpmoraes.controledespesas.domain.metas.FiltroClassificacao
 import com.tgpmoraes.controledespesas.ui.screen.CadastroDespesaScreen
 import com.tgpmoraes.controledespesas.ui.screen.CartoesScreen
 import com.tgpmoraes.controledespesas.ui.screen.PlanejamentoScreen
@@ -17,7 +18,7 @@ import java.util.Calendar
 fun AppContent() {
     var telaAtual by remember { mutableStateOf("dashboard") }
     var despesaSelecionada by remember { mutableStateOf<Despesa?>(null) }
-    var classificacaoSelecionada by remember { mutableStateOf<String?>(null) }
+    var filtroSelecionado by remember { mutableStateOf<FiltroClassificacao>(FiltroClassificacao.Todas) }
 
 
     // 🗓️ estado global do período selecionado (mês de 1 a 12 em toda a navegação)
@@ -30,10 +31,10 @@ fun AppContent() {
     when (telaAtual) {
         "dashboard" -> DashboardMetasScreen(
             onNovaDespesa = { telaAtual = "cadastro" },
-            onVerLista = { ano, mes, classificacao ->
+            onVerLista = { ano, mes, filtro ->
                 anoSelecionado = ano
                 mesSelecionado = mes
-                classificacaoSelecionada = classificacao
+                filtroSelecionado = filtro
                 telaAtual = "lista"
             },
             onVerConsolidado = { ano, mes ->
@@ -70,13 +71,13 @@ fun AppContent() {
         "lista" -> ListaDespesasScreen(
             ano = anoSelecionado,
             mes = mesSelecionado,
-            classificacaoFiltro = classificacaoSelecionada,
+            filtro = filtroSelecionado,
             onEditar = { despesa ->
                 despesaSelecionada = despesa
                 telaAtual = "cadastro"
             },
             onVoltar = {
-                classificacaoSelecionada = null
+                filtroSelecionado = FiltroClassificacao.Todas
                 telaAtual = "dashboard"
             }
         )

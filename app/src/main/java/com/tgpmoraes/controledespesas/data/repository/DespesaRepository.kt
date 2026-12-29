@@ -110,6 +110,10 @@ class DespesaRepository {
 
                 callback(despesas)
             }
+            .addOnFailureListener {
+                Log.e("Firestore", "Falha ao ler despesas do período", it)
+                callback(emptyList())
+            }
     }
 
 
@@ -169,9 +173,13 @@ class DespesaRepository {
             .get()
             .addOnSuccessListener { result ->
                 val lista = result.documents.mapNotNull {
-                    it.toObject(DespesaRecorrente::class.java)
+                    it.toObject(DespesaRecorrente::class.java)?.copy(id = it.id)
                 }
                 callback(lista)
+            }
+            .addOnFailureListener {
+                Log.e("Firestore", "Falha ao ler despesas recorrentes", it)
+                callback(emptyList())
             }
     }
 }

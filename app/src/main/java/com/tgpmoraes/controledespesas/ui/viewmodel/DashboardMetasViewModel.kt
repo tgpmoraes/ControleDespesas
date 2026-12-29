@@ -4,19 +4,52 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import com.tgpmoraes.controledespesas.data.model.Classificacao
+import com.tgpmoraes.controledespesas.data.model.Despesa
+import com.tgpmoraes.controledespesas.data.model.DespesaRecorrente
 import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.data.model.MetaResumo
+import com.tgpmoraes.controledespesas.data.model.Planejamento
+import com.tgpmoraes.controledespesas.data.model.Receita
+import com.tgpmoraes.controledespesas.data.model.RegistroFechamento
+import com.tgpmoraes.controledespesas.data.model.TipoClassificacao
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.ContaCorrenteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
+import com.tgpmoraes.controledespesas.data.repository.PlanejamentoRepository
 import com.tgpmoraes.controledespesas.data.repository.ReceitaRepository
+import com.tgpmoraes.controledespesas.domain.ciclos.HistoricoCiclos
 import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
-import com.tgpmoraes.controledespesas.domain.metas.Disponivel
 import com.tgpmoraes.controledespesas.domain.metas.PainelMetas
 import com.tgpmoraes.controledespesas.domain.metas.TipoMes
+import com.tgpmoraes.controledespesas.domain.planejamento.PainelPlanejamento
+import com.tgpmoraes.controledespesas.domain.planejamento.Projecao
+import com.tgpmoraes.controledespesas.domain.planejamento.ResultadoLivre
+import com.tgpmoraes.controledespesas.domain.planejamento.RitmoAno
+import com.tgpmoraes.controledespesas.domain.planejamento.RitmoClassificacao
+import com.tgpmoraes.controledespesas.domain.planejamento.SituacaoClassificacao
+import com.tgpmoraes.controledespesas.domain.planejamento.metaVigente
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
 import com.tgpmoraes.controledespesas.domain.util.MesRef
 import java.time.LocalDate
+
+/** Bloco do topo do painel no mês atual. */
+data class PainelMes(
+    val baseLiquida: Double,
+    val livre: ResultadoLivre,
+    val ritmo: RitmoAno?,
+    val projecao: Projecao,
+    val recebidoLiquido: Double,
+    /** Null quando o início do controle não foi informado. */
+    val reserva: Double?,
+    val inicioControle: MesRef?
+)
+
+/** Informações extras de um cartão do painel. */
+data class DetalheMeta(
+    val ritmo: RitmoClassificacao? = null,
+    val proximoPagamento: Despesa? = null,
+    val reverMeta: Boolean = false
+)
 
 class DashboardMetasViewModel : ViewModel() {
 
@@ -28,10 +61,23 @@ class DashboardMetasViewModel : ViewModel() {
     private val _metas = mutableStateOf<List<MetaResumo>>(emptyList())
     val metas: State<List<MetaResumo>> = _metas
 
+    /** Null fora do mês atual, sem planejamento ou durante a carga. */
+    private val _painel = mutableStateOf<PainelMes?>(null)
+    val painel: State<PainelMes?> = _painel
+
+    /** True no mês atual quando configuracoes/planejamento não existe. */
+    private val _semPlanejamento = mutableStateOf(false)
+    val semPlanejamento: State<Boolean> = _semPlanejamento
+
+    private val _detalhes = mutableStateOf<Map<String, DetalheMeta>>(emptyMap())
+    val detalhes: State<Map<String, DetalheMeta>> = _detalhes
+
     // Null até a primeira resposta do Firestore: sem as fontes, os ciclos
     // de cartão ficariam vazios e as despesas de cartão seriam descartadas.
     private var classificacoes: List<Classificacao>? = null
     private var fontes: List<Fonte>? = null
+    private var planejamento: Planejamento? = null
+    private var planejamentoLido = false
 
     /**
      * Identifica a carga mais recente. Cada resposta assíncrona confere se
@@ -51,11 +97,18 @@ class DashboardMetasViewModel : ViewModel() {
             fontes = it
             recarregar()
         }
+        PlanejamentoRepository().escutar {
+            planejamento = it
+            planejamentoLido = true
+            recarregar()
+        }
     }
 
     fun carregarMetasDoMes(ano: Int, mes: Int) {
         if (mesExibido != ano to mes) {
             _metas.value = emptyList()
+            _painel.value = null
+            _detalhes.value = emptyMap()
             mesExibido = ano to mes
         }
         recarregar()
@@ -68,69 +121,184 @@ class DashboardMetasViewModel : ViewModel() {
         val (ano, mes) = mesExibido ?: return
         val fontes = fontes ?: return
         val classificacoes = classificacoes ?: return
+        val mesRef = MesRef(ano, mes)
+        val hoje = LocalDate.now()
+        val tipo = PainelMetas.tipoMes(ano, mes, hoje.year, hoje.monthValue)
 
         // Lê o histórico de ciclos a cada carga (sem gravar), para refletir
         // mudanças feitas na tela Cartões.
         cicloFonteRepository.carregarHistorico { historico ->
             if (carga != cargaAtual) return@carregarHistorico
-            val periodos = PeriodosDoMes.calcular(fontes, historico, MesRef(ano, mes))
+            val periodos = PeriodosDoMes.calcular(fontes, historico, mesRef)
 
             repository.buscarDespesasDoPeriodo(periodos.inicioBusca, periodos.fimBusca, null) { despesas ->
                 if (carga != cargaAtual) return@buscarDespesasDoPeriodo
+                val doMes = despesas.filter { periodos.contem(it) }
 
-                val despesasValidas = despesas.filter { periodos.contem(it) }
-
-                buscarDisponiveis(ano, mes) { disponivel ->
-                    if (carga != cargaAtual) return@buscarDisponiveis
-                    _metas.value = PainelMetas.montarMetas(
-                        classificacoes, despesasValidas, MesRef(ano, mes), disponivel
-                    )
+                when (tipo) {
+                    TipoMes.ATUAL -> carregarMesAtual(carga, mesRef, hoje, classificacoes, fontes, historico, doMes)
+                    TipoMes.PASSADO -> contaCorrenteRepository.buscarRegistrosDoMes(ano, mes) { registros ->
+                        if (carga != cargaAtual) return@buscarRegistrosDoMes
+                        _metas.value = PainelMetas.montarMetas(classificacoes, doMes, mesRef) {
+                            val r = registros[it.id]
+                            PainelMetas.escolherDisponivel(
+                                tipo, it, null, r?.saldoInicial, mesRef, r?.creditoReceitas ?: 0.0
+                            )
+                        }
+                        publicarDetalhesSimples(classificacoes, hoje)
+                    }
+                    TipoMes.FUTURO -> {
+                        _metas.value = PainelMetas.montarMetas(classificacoes, doMes, mesRef) {
+                            PainelMetas.escolherDisponivel(tipo, it, null, null, mesRef)
+                        }
+                        publicarDetalhesSimples(classificacoes, hoje)
+                    }
                 }
             }
         }
     }
 
-    /**
-     * Lê, a cada carga, a fonte do disponível conforme o mês: saldo atual
-     * (conta_corrente), histórico (fechamentos) ou nenhuma (mês futuro).
-     */
-    private fun buscarDisponiveis(
-        ano: Int,
-        mes: Int,
-        callback: ((Classificacao) -> Disponivel) -> Unit
-    ) {
-        val hoje = LocalDate.now()
-        val tipo = PainelMetas.tipoMes(ano, mes, hoje.year, hoje.monthValue)
-        val mesRef = MesRef(ano, mes)
+    private fun publicarDetalhesSimples(classificacoes: List<Classificacao>, hoje: LocalDate) {
+        _painel.value = null
+        _semPlanejamento.value = false
+        _detalhes.value = classificacoes.associate {
+            it.id to DetalheMeta(reverMeta = PainelPlanejamento.precisaRever(it, MesRef.de(hoje)))
+        }
+    }
 
-        when (tipo) {
-            TipoMes.ATUAL -> contaCorrenteRepository.buscarSaldos { saldos ->
-                val (inicio, fim) = DateUtils.periodoMes(ano, mes)
-                receitaRepository.buscarDoPeriodo(inicio, fim) { receitas ->
-                    // Crédito das receitas do mês em aberto: ainda não está no saldo.
-                    val creditos = receitas
-                        .filter { it.classificacaoTributosId != null }
-                        .groupBy { it.classificacaoTributosId }
-                        .mapValues { (_, lista) -> lista.sumOf { it.valorTributos } }
-                    callback {
-                        PainelMetas.escolherDisponivel(
-                            tipo, it, saldos[it.id], null, mesRef, creditos[it.id] ?: 0.0
-                        )
-                    }
-                }
+    /**
+     * Mês atual: lê em paralelo saldos, receitas, fechamentos, despesas
+     * futuras e recorrentes, e monta as metas e o bloco do topo.
+     */
+    private fun carregarMesAtual(
+        carga: Int,
+        mes: MesRef,
+        hoje: LocalDate,
+        classificacoes: List<Classificacao>,
+        fontes: List<Fonte>,
+        historico: HistoricoCiclos,
+        doMes: List<Despesa>
+    ) {
+        val plano = planejamento
+        val inicioControle = MesRef.ler(plano?.inicioControle)
+
+        var saldos: Map<String, Double> = emptyMap()
+        var receitas: List<Receita> = emptyList()
+        var registros: List<RegistroFechamento> = emptyList()
+        var futuras: List<Despesa> = emptyList()
+        var recorrentes: List<DespesaRecorrente> = emptyList()
+
+        var pendentes = 5
+        fun concluir() {
+            if (--pendentes > 0 || carga != cargaAtual) return
+            montarMesAtual(
+                mes, hoje, classificacoes, fontes, historico, doMes,
+                plano, inicioControle, saldos, receitas, registros, futuras, recorrentes
+            )
+        }
+
+        contaCorrenteRepository.buscarSaldos { saldos = it; concluir() }
+
+        val (inicioAtual, fimAtual) = DateUtils.periodoMes(mes.ano, mes.mes)
+        val inicioReceitas = inicioControle?.takeIf { it < mes }
+            ?.let { DateUtils.periodoMes(it.ano, it.mes).first } ?: inicioAtual
+        receitaRepository.buscarDoPeriodo(inicioReceitas, fimAtual) { receitas = it; concluir() }
+
+        contaCorrenteRepository.buscarRegistrosDesde(mes.ano - 1) { registros = it; concluir() }
+
+        // Do início do mês anterior ao fim do 13º mês: cobre as faturas dos
+        // próximos 12 meses em qualquer ciclo.
+        val inicioFuturo = DateUtils.periodoMes(mes.anterior().ano, mes.anterior().mes).first
+        val fimFuturo = mes.mais(13).let { DateUtils.periodoMes(it.ano, it.mes).second }
+        repository.buscarDespesasDoPeriodo(inicioFuturo, fimFuturo, null) { futuras = it; concluir() }
+
+        repository.buscarDespesasRecorrentes { recorrentes = it; concluir() }
+    }
+
+    private fun montarMesAtual(
+        mes: MesRef,
+        hoje: LocalDate,
+        classificacoes: List<Classificacao>,
+        fontes: List<Fonte>,
+        historico: HistoricoCiclos,
+        doMes: List<Despesa>,
+        plano: Planejamento?,
+        inicioControle: MesRef?,
+        saldos: Map<String, Double>,
+        receitas: List<Receita>,
+        registros: List<RegistroFechamento>,
+        futuras: List<Despesa>,
+        recorrentes: List<DespesaRecorrente>
+    ) {
+        // Crédito das receitas do mês em aberto: ainda não está no saldo.
+        val receitasDoMes = receitas.filter { MesRef.deMillis(it.data) == mes }
+        val creditos = receitasDoMes
+            .filter { it.classificacaoTributosId != null }
+            .groupBy { it.classificacaoTributosId!! }
+            .mapValues { (_, lista) -> lista.sumOf { it.valorTributos } }
+
+        val metas = PainelMetas.montarMetas(classificacoes, doMes, mes) {
+            PainelMetas.escolherDisponivel(TipoMes.ATUAL, it, saldos[it.id], null, mes, creditos[it.id] ?: 0.0)
+        }
+        _metas.value = metas
+
+        val agora = System.currentTimeMillis()
+        val porId = metas.filter { it.classificacaoId != null }.associateBy { it.classificacaoId!! }
+
+        _semPlanejamento.value = planejamentoLido && plano == null
+        if (plano == null) {
+            _painel.value = null
+            _detalhes.value = classificacoes.associate { c ->
+                c.id to DetalheMeta(
+                    proximoPagamento = if (c.tipo == TipoClassificacao.PROVISAO)
+                        PainelPlanejamento.proximoPagamento(futuras, c.id, agora) else null,
+                    reverMeta = PainelPlanejamento.precisaRever(c, mes)
+                )
             }
-            TipoMes.PASSADO -> contaCorrenteRepository.buscarRegistrosDoMes(ano, mes) { registros ->
-                callback {
-                    val registro = registros[it.id]
-                    PainelMetas.escolherDisponivel(
-                        tipo, it, null, registro?.saldoInicial, mesRef,
-                        registro?.creditoReceitas ?: 0.0
-                    )
-                }
-            }
-            TipoMes.FUTURO -> callback {
-                PainelMetas.escolherDisponivel(tipo, it, null, null, mesRef)
-            }
+            return
+        }
+
+        val situacoes = classificacoes.map { c ->
+            val m = porId[c.id]
+            SituacaoClassificacao(c, c.metaVigente(mes), m?.totalGasto ?: 0.0, m?.saldoDisponivel ?: 0.0)
+        }
+        val semClassificacao = metas.find { it.classificacaoId == null }?.totalGasto ?: 0.0
+        val base = plano.baseLiquida
+        val livre = PainelPlanejamento.calcularLivre(base, situacoes, semClassificacao)
+
+        val ritmo = inicioControle?.let {
+            PainelPlanejamento.calcularRitmo(
+                hoje, it, classificacoes, registros,
+                situacoes.associate { s -> s.classificacao.id to s.gasto }
+            )
+        }
+
+        val lancamentos = PainelPlanejamento.lancamentosFuturos(mes, futuras, recorrentes, fontes, historico)
+        val reservado = situacoes
+            .filter { it.tipo == TipoClassificacao.PROVISAO }
+            .associate { it.classificacao.id to (it.disponivel - it.gasto) }
+        val projecao = PainelPlanejamento.projetar(
+            mes, base, classificacoes, lancamentos, reservado, PainelPlanejamento.creditoEstimado(plano)
+        )
+
+        _painel.value = PainelMes(
+            baseLiquida = base,
+            livre = livre,
+            ritmo = ritmo,
+            projecao = projecao,
+            recebidoLiquido = PainelPlanejamento.liquidoRecebido(receitas, mes),
+            reserva = inicioControle?.let {
+                PainelPlanejamento.calcularReserva(plano.reservaInicial, it, mes, base, receitas)
+            },
+            inicioControle = inicioControle
+        )
+        _detalhes.value = classificacoes.associate { c ->
+            c.id to DetalheMeta(
+                ritmo = ritmo?.porClassificacao?.get(c.id),
+                proximoPagamento = if (c.tipoEfetivo == TipoClassificacao.PROVISAO)
+                    PainelPlanejamento.proximoPagamento(futuras, c.id, agora) else null,
+                reverMeta = PainelPlanejamento.precisaRever(c, mes)
+            )
         }
     }
 }

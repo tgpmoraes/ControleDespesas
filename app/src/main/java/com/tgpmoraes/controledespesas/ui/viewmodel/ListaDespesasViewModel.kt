@@ -9,6 +9,7 @@ import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
+import com.tgpmoraes.controledespesas.domain.metas.FiltroClassificacao
 import com.tgpmoraes.controledespesas.domain.util.MesRef
 
 class ListaDespesasViewModel : ViewModel() {
@@ -23,7 +24,11 @@ class ListaDespesasViewModel : ViewModel() {
     // de cartão ficariam vazios e as despesas de cartão seriam descartadas.
     private var fontes: List<Fonte>? = null
 
-    private data class Consulta(val ano: Int, val mes: Int, val classificacaoFiltro: String?)
+    // Null até a primeira resposta: sem elas não dá para saber quais
+    // classificações não existem mais (filtro "Sem classificação").
+    private var idsClassificacoes: Set<String>? = null
+
+    private data class Consulta(val ano: Int, val mes: Int, val filtro: FiltroClassificacao)
 
     /** Mês e filtro exibidos; recarregados quando as fontes mudam. */
     private var consultaAtual: Consulta? = null
@@ -36,15 +41,19 @@ class ListaDespesasViewModel : ViewModel() {
             fontes = it
             recarregar()
         }
+        repository.buscarClassificacoes { lista ->
+            idsClassificacoes = lista.map { it.id }.toSet()
+            recarregar()
+        }
     }
 
     fun carregarDespesasDoMes(
         ano: Int,
         mes: Int,
-        classificacaoFiltro: String? = null
+        filtro: FiltroClassificacao = FiltroClassificacao.Todas
     ) {
-        Log.d("FILTRO", "Filtro recebido: $classificacaoFiltro")
-        val nova = Consulta(ano, mes, classificacaoFiltro)
+        Log.d("FILTRO", "Filtro recebido: $filtro")
+        val nova = Consulta(ano, mes, filtro)
         if (nova != consultaAtual) {
             _despesas.value = emptyList()
             consultaAtual = nova
@@ -55,8 +64,9 @@ class ListaDespesasViewModel : ViewModel() {
     /** Busca a consulta atual, se as fontes já chegaram. */
     private fun recarregar() {
         val carga = ++cargaAtual
-        val (ano, mes, classificacaoFiltro) = consultaAtual ?: return
+        val (ano, mes, filtro) = consultaAtual ?: return
         val fontes = fontes ?: return
+        val ids = idsClassificacoes ?: return
 
         // Débito usa o mês civil e cartão, a fatura do mês, calculada em
         // memória a partir do histórico (sem gravar em ciclosFonte).
@@ -64,14 +74,15 @@ class ListaDespesasViewModel : ViewModel() {
             if (carga != cargaAtual) return@carregarHistorico
             val periodos = PeriodosDoMes.calcular(fontes, historico, MesRef(ano, mes))
 
+            // O filtro de classificação é feito aqui, pelo id (como no
+            // painel), e não na consulta.
             repository.buscarDespesasDoPeriodo(
                 inicio = periodos.inicioBusca,
                 fim = periodos.fimBusca,
-                null,
-                classificacaoNome = classificacaoFiltro
+                null
             ) { despesas ->
                 if (carga != cargaAtual) return@buscarDespesasDoPeriodo
-                _despesas.value = despesas.filter { periodos.contem(it) }
+                _despesas.value = despesas.filter { periodos.contem(it) && filtro.aceita(it, ids) }
             }
         }
     }

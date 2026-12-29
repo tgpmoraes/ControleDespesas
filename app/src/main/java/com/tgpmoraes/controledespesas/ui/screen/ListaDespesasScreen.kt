@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tgpmoraes.controledespesas.data.model.Despesa
+import com.tgpmoraes.controledespesas.domain.metas.FiltroClassificacao
 import com.tgpmoraes.controledespesas.ui.DespesaItem
 import com.tgpmoraes.controledespesas.ui.viewmodel.ListaDespesasViewModel
 
@@ -31,7 +32,7 @@ import com.tgpmoraes.controledespesas.ui.viewmodel.ListaDespesasViewModel
 fun ListaDespesasScreen(
     ano: Int,
     mes: Int, // 1..12
-    classificacaoFiltro: String?,
+    filtro: FiltroClassificacao,
     onEditar: (Despesa) -> Unit,
     onVoltar: () -> Unit,
     viewModel: ListaDespesasViewModel = viewModel()
@@ -44,11 +45,11 @@ fun ListaDespesasScreen(
     var anoSelecionado by remember { mutableStateOf(ano) }
 
     // 🔄 carrega sempre que mês ou ano mudar
-    LaunchedEffect(mesSelecionado, anoSelecionado, classificacaoFiltro) {
+    LaunchedEffect(mesSelecionado, anoSelecionado, filtro) {
         viewModel.carregarDespesasDoMes(
             ano = anoSelecionado,
             mes = mesSelecionado + 1,
-            classificacaoFiltro = classificacaoFiltro
+            filtro = filtro
         )
     }
 
