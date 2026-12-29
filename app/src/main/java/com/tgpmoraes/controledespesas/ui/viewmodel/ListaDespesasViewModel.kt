@@ -1,18 +1,19 @@
 package com.tgpmoraes.controledespesas.ui.viewmodel
 
 import android.util.Log
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import com.tgpmoraes.controledespesas.data.model.Despesa
-import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
-import com.tgpmoraes.controledespesas.domain.util.DateUtils.calcularPeriodoCiclo
-import androidx.compose.runtime.State
 import com.tgpmoraes.controledespesas.data.model.Fonte
+import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
+import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
 
 class ListaDespesasViewModel : ViewModel() {
 
     private val repository = DespesaRepository()
+    private val cicloFonteRepository = CicloFonteRepository()
 
     private val _despesas = mutableStateOf<List<Despesa>>(emptyList())
     val despesas: State<List<Despesa>> = _despesas
@@ -39,16 +40,38 @@ class ListaDespesasViewModel : ViewModel() {
         // 📅 período do mês (débito)
         val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
 
-        // 🔁 ciclos por fonte (crédito)
-        val ciclosPorFonte = fontes
-            .filter { it.diaInicioCiclo != null }
-            .associate { fonte ->
-                fonte.id to DateUtils.calcularPeriodoCiclo(
-                    fonte.diaInicioCiclo!!,
-                    ano,
-                    mes
-                )
+        // 🔁 ciclos por fonte (crédito) — busca o período de cada uma via
+        // histórico (CicloFonteRepository), que pode envolver leitura/escrita
+        // assíncrona no Firestore, por isso o resultado é agregado em callback
+        val fontesCartao = fontes.filter { it.diaInicioCiclo != null }
+
+        if (fontesCartao.isEmpty()) {
+            carregarComPeriodos(inicioMes, fimMes, emptyMap(), classificacaoFiltro)
+            return
+        }
+
+        val ciclosPorFonte = mutableMapOf<String, Pair<Long, Long>>()
+        var processadas = 0
+
+        for (fonte in fontesCartao) {
+            cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
+
+                ciclosPorFonte[fonte.id] = periodo.inicio to periodo.fim
+                processadas++
+
+                if (processadas == fontesCartao.size) {
+                    carregarComPeriodos(inicioMes, fimMes, ciclosPorFonte, classificacaoFiltro)
+                }
             }
+        }
+    }
+
+    private fun carregarComPeriodos(
+        inicioMes: Long,
+        fimMes: Long,
+        ciclosPorFonte: Map<String, Pair<Long, Long>>,
+        classificacaoFiltro: String?
+    ) {
 
         // 🔍 intervalo mínimo para uma única query
         inicioAtual = listOf(
@@ -68,7 +91,6 @@ class ListaDespesasViewModel : ViewModel() {
             classificacaoNome = classificacaoFiltro
         ) { despesas ->
 
-
             val despesasValidas = despesas.filter { despesa ->
 
                 val fonte = fontes.find { it.id == despesa.fonteId }
@@ -86,7 +108,6 @@ class ListaDespesasViewModel : ViewModel() {
 
             _despesas.value = despesasValidas
         }
-
     }
 
     fun excluirDespesa(despesa: Despesa) {

@@ -4,8 +4,19 @@ import java.util.Calendar
 
 object DateUtils {
 
+    /**
+     * Período de um ciclo de cartão usando dois dias diferentes:
+     * - diaFimCiclo: dia do MÊS ATUAL que fecha o ciclo (define o "fim");
+     * - diaInicioCicloAnterior: dia do MÊS ANTERIOR que abriu o ciclo
+     *   (define o "início").
+     *
+     * Os dois dias podem ser diferentes quando o diaInicioCiclo do cartão
+     * mudou de um mês para o outro — por isso não fazem mais parte de um
+     * único valor fixo, e sim de um histórico por mês (ver CicloFonteRepository).
+     */
     fun calcularPeriodoCiclo(
-        diaInicio: Int,
+        diaFimCiclo: Int,
+        diaInicioCicloAnterior: Int,
         ano: Int,
         mes: Int // 1..12
     ): Pair<Long, Long> {
@@ -13,7 +24,7 @@ object DateUtils {
         val fim = Calendar.getInstance().apply {
             set(Calendar.YEAR, ano)
             set(Calendar.MONTH, mes - 1) // Calendar é 0-based
-            set(Calendar.DAY_OF_MONTH, diaInicio)
+            set(Calendar.DAY_OF_MONTH, diaFimCiclo)
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -23,6 +34,7 @@ object DateUtils {
         val inicio = Calendar.getInstance().apply {
             timeInMillis = fim.timeInMillis
             add(Calendar.MONTH, -1)
+            set(Calendar.DAY_OF_MONTH, diaInicioCicloAnterior)
         }
 
         return Pair(inicio.timeInMillis, fim.timeInMillis)

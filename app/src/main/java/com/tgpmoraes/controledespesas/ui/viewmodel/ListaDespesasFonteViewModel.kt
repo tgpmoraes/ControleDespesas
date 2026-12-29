@@ -1,18 +1,20 @@
 package com.tgpmoraes.controledespesas.ui.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import com.tgpmoraes.controledespesas.data.model.Despesa
+import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.data.repository.FonteRepository
+import com.tgpmoraes.controledespesas.domain.util.DateUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.util.Calendar
-import android.util.Log
 
 class ListaDespesasFonteViewModel : ViewModel() {
 
     private val repository = DespesaRepository()
     private val fonteRepository = FonteRepository()
+    private val cicloFonteRepository = CicloFonteRepository()
 
     private val _despesas = MutableStateFlow<List<Despesa>>(emptyList())
     val despesas: StateFlow<List<Despesa>> = _despesas
@@ -31,52 +33,29 @@ class ListaDespesasFonteViewModel : ViewModel() {
             Log.d("DEBUG_LISTA_FONTE", "Fonte encontrada: ${fonte?.nome}")
             Log.d("DEBUG_LISTA_FONTE", "DiaInicioCiclo: ${fonte?.diaInicioCiclo}")
 
-            val (inicio, fim) = calcularPeriodo(
-                ano,
-                mes,
-                fonte?.diaInicioCiclo
-            )
+            if (fonte == null || fonte.diaInicioCiclo == null) {
 
-            Log.d("DEBUG_LISTA_FONTE", "Inicio: $inicio")
-            Log.d("DEBUG_LISTA_FONTE", "Fim: $fim")
+                val (inicio, fim) = DateUtils.periodoMes(ano, mes)
+                buscarEAtualizar(inicio, fim, fonteId)
+                return@buscarFontePorId
+            }
 
-            repository.buscarDespesasDoPeriodo(
-                inicio,
-                fim,
-                fonteId
-            ) { lista ->
-                Log.d("DEBUG_LISTA_FONTE", "Quantidade retornada: ${lista.size}")
-                _despesas.value = lista
+            cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
+                Log.d("DEBUG_LISTA_FONTE", "Inicio: ${periodo.inicio}")
+                Log.d("DEBUG_LISTA_FONTE", "Fim: ${periodo.fim}")
+                buscarEAtualizar(periodo.inicio, periodo.fim, fonteId)
             }
         }
     }
 
-    private fun calcularPeriodo(
-        ano: Int,
-        mes: Int,
-        diaInicioCiclo: Int?
-    ): Pair<Long, Long> {
-
-        val inicio = Calendar.getInstance()
-        val fim = Calendar.getInstance()
-
-        if (diaInicioCiclo == null) {
-
-            inicio.set(ano, mes - 1, 1, 0, 0, 0)
-            inicio.set(Calendar.MILLISECOND, 0)
-
-            fim.time = inicio.time
-            fim.add(Calendar.MONTH, 1)
-
-        } else {
-
-            fim.set(ano, mes - 1, diaInicioCiclo, 0, 0, 0)
-            fim.set(Calendar.MILLISECOND, 0)
-
-            inicio.time = fim.time
-            inicio.add(Calendar.MONTH, -1)
+    private fun buscarEAtualizar(inicio: Long, fim: Long, fonteId: String?) {
+        repository.buscarDespesasDoPeriodo(
+            inicio,
+            fim,
+            fonteId
+        ) { lista ->
+            Log.d("DEBUG_LISTA_FONTE", "Quantidade retornada: ${lista.size}")
+            _despesas.value = lista
         }
-
-        return Pair(inicio.timeInMillis, fim.timeInMillis)
     }
 }

@@ -1,51 +1,68 @@
 package com.tgpmoraes.controledespesas.ui.viewmodel
 
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
+import com.tgpmoraes.controledespesas.data.model.Classificacao
+import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.data.model.MetaResumo
+import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
+import com.tgpmoraes.controledespesas.data.repository.ContaCorrenteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
-import androidx.compose.runtime.State
-import com.tgpmoraes.controledespesas.data.model.Classificacao
-import com.tgpmoraes.controledespesas.data.model.ConsolidadoFonte
-import com.tgpmoraes.controledespesas.data.model.Despesa
-import com.tgpmoraes.controledespesas.data.model.Fonte
-
 
 class DashboardMetasViewModel : ViewModel() {
 
     private val repository = DespesaRepository()
+    private val contaCorrenteRepository = ContaCorrenteRepository()
+    private val cicloFonteRepository = CicloFonteRepository()
 
     private val _metas = mutableStateOf<List<MetaResumo>>(emptyList())
     val metas: State<List<MetaResumo>> = _metas
 
     private var classificacoes: List<Classificacao> = emptyList()
     private var fontes: List<Fonte> = emptyList()
+    private var saldosPorClassificacao: Map<String, Double> = emptyMap()
 
     init {
-        repository.buscarClassificacoes {
-            classificacoes = it
-        }
-        repository.buscarFontes {
-            fontes = it
-        }
+        repository.buscarClassificacoes { classificacoes = it }
+        repository.buscarFontes { fontes = it }
+        contaCorrenteRepository.buscarSaldos { saldosPorClassificacao = it }
     }
 
     fun carregarMetasDoMes(ano: Int, mes: Int) {
 
         val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
 
-        val ciclosPorFonte = fontes
-            .filter { it.diaInicioCiclo != null }
-            .associate { fonte ->
-                fonte.id to DateUtils.calcularPeriodoCiclo(
-                    fonte.diaInicioCiclo!!,
-                    ano,
-                    mes
-                )
-            }
+        val fontesCartao = fontes.filter { it.diaInicioCiclo != null }
 
-        // 🔍 intervalo mínimo necessário para busca única no Firestore
+        if (fontesCartao.isEmpty()) {
+            carregarComPeriodos(inicioMes, fimMes, emptyMap())
+            return
+        }
+
+        val ciclosPorFonte = mutableMapOf<String, Pair<Long, Long>>()
+        var processadas = 0
+
+        for (fonte in fontesCartao) {
+            cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
+
+                ciclosPorFonte[fonte.id] = periodo.inicio to periodo.fim
+                processadas++
+
+                if (processadas == fontesCartao.size) {
+                    carregarComPeriodos(inicioMes, fimMes, ciclosPorFonte)
+                }
+            }
+        }
+    }
+
+    private fun carregarComPeriodos(
+        inicioMes: Long,
+        fimMes: Long,
+        ciclosPorFonte: Map<String, Pair<Long, Long>>
+    ) {
+
         val inicioBusca = listOf(
             inicioMes,
             ciclosPorFonte.values.minOfOrNull { it.first }
@@ -60,7 +77,6 @@ class DashboardMetasViewModel : ViewModel() {
 
             val despesasValidas = despesas.filter { despesa ->
                 val fonte = fontes.find { it.id == despesa.fonteId }
-
                 when (fonte?.diaInicioCiclo) {
                     null -> despesa.data >= inicioMes && despesa.data < fimMes
                     else -> {
@@ -74,13 +90,18 @@ class DashboardMetasViewModel : ViewModel() {
                 .groupBy { it.classificacaoId }
                 .map { (classificacaoId, lista) ->
 
-                    val classificacao =
-                        classificacoes.find { it.id == classificacaoId }
+                    val classificacao = classificacoes.find { it.id == classificacaoId }
+
+                    // Usa saldo da conta corrente; fallback para metaMensal
+                    val saldo = saldosPorClassificacao[classificacaoId]
+                        ?: classificacao?.metaMensal
+                        ?: 0.0
 
                     MetaResumo(
                         classificacaoNome = classificacao?.nome ?: "Sem classificação",
                         metaMensal = classificacao?.metaMensal ?: 0.0,
-                        totalGasto = lista.sumOf { it.valor }
+                        totalGasto = lista.sumOf { it.valor },
+                        saldoDisponivel = saldo
                     )
                 }
 
@@ -88,4 +109,3 @@ class DashboardMetasViewModel : ViewModel() {
         }
     }
 }
-

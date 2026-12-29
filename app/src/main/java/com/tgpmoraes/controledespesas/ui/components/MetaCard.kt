@@ -53,11 +53,11 @@ fun MetaCard(
                 text = "R$ %.2f / R$ %.2f (%.0f%%)"
                     .format(
                         meta.totalGasto,
-                        meta.metaMensal,
-                        percentual * 100
+                        meta.saldoDisponivel,  // <- era meta.metaMensal
+                        meta.percentual * 100
                     ),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (percentual > 1f)
+                color = if (meta.percentual > 1f)
                     MaterialTheme.colorScheme.error
                 else
                     MaterialTheme.colorScheme.onSurface

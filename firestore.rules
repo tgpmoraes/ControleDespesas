@@ -1,0 +1,43 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // App de uso pessoal (Tiago), sem tela de login: o app faz login
+    // anônimo automaticamente ao abrir (FirebaseAuth.signInAnonymously(),
+    // em ControleDespesasApp.kt). Não há multiusuário nem dados isolados
+    // por conta, então aqui só exigimos que exista uma sessão autenticada
+    // (bloqueia qualquer acesso feito sem passar pelo app/Cloud Functions).
+
+    match /despesas/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /despesas_recorrentes/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /fontes/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /ciclosFonte/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /classificacoes/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /conta_corrente/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    // Qualquer coleção não listada acima fica bloqueada por padrão.
+    // Ao criar uma nova coleção no app, adicione uma regra específica
+    // para ela aqui.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
