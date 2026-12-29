@@ -21,12 +21,22 @@ class ListaDespesasViewModel : ViewModel() {
     private var inicioAtual: Long = 0L
     private var fimAtual: Long = 0L
 
-    // dependências já existentes no app
-    private var fontes: List<Fonte> = emptyList()
+    // Null até a primeira resposta do Firestore: sem as fontes, os ciclos
+    // de cartão ficariam vazios e as despesas de cartão seriam descartadas.
+    private var fontes: List<Fonte>? = null
+
+    private data class Consulta(val ano: Int, val mes: Int, val classificacaoFiltro: String?)
+
+    /** Mês e filtro exibidos; recarregados quando as fontes mudam. */
+    private var consultaAtual: Consulta? = null
+
+    /** Descarta respostas de consultas que já foram substituídas. */
+    private var cargaAtual = 0
 
     init {
         repository.buscarFontes {
             fontes = it
+            recarregar()
         }
     }
 
@@ -36,6 +46,19 @@ class ListaDespesasViewModel : ViewModel() {
         classificacaoFiltro: String? = null
     ) {
         Log.d("FILTRO", "Filtro recebido: $classificacaoFiltro")
+        val nova = Consulta(ano, mes, classificacaoFiltro)
+        if (nova != consultaAtual) {
+            _despesas.value = emptyList()
+            consultaAtual = nova
+        }
+        recarregar()
+    }
+
+    /** Busca a consulta atual, se as fontes já chegaram. */
+    private fun recarregar() {
+        val carga = ++cargaAtual
+        val (ano, mes, classificacaoFiltro) = consultaAtual ?: return
+        val fontes = fontes ?: return
 
         // 📅 período do mês (débito)
         val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
@@ -46,7 +69,7 @@ class ListaDespesasViewModel : ViewModel() {
         val fontesCartao = fontes.filter { it.diaInicioCiclo != null }
 
         if (fontesCartao.isEmpty()) {
-            carregarComPeriodos(inicioMes, fimMes, emptyMap(), classificacaoFiltro)
+            carregarComPeriodos(carga, fontes, inicioMes, fimMes, emptyMap(), classificacaoFiltro)
             return
         }
 
@@ -55,18 +78,23 @@ class ListaDespesasViewModel : ViewModel() {
 
         for (fonte in fontesCartao) {
             cicloFonteRepository.buscarPeriodoCiclo(fonte, ano, mes) { periodo ->
+                if (carga != cargaAtual) return@buscarPeriodoCiclo
 
                 ciclosPorFonte[fonte.id] = periodo.inicio to periodo.fim
                 processadas++
 
                 if (processadas == fontesCartao.size) {
-                    carregarComPeriodos(inicioMes, fimMes, ciclosPorFonte, classificacaoFiltro)
+                    carregarComPeriodos(
+                        carga, fontes, inicioMes, fimMes, ciclosPorFonte, classificacaoFiltro
+                    )
                 }
             }
         }
     }
 
     private fun carregarComPeriodos(
+        carga: Int,
+        fontes: List<Fonte>,
         inicioMes: Long,
         fimMes: Long,
         ciclosPorFonte: Map<String, Pair<Long, Long>>,
@@ -90,6 +118,7 @@ class ListaDespesasViewModel : ViewModel() {
             null,
             classificacaoNome = classificacaoFiltro
         ) { despesas ->
+            if (carga != cargaAtual) return@buscarDespesasDoPeriodo
 
             val despesasValidas = despesas.filter { despesa ->
 

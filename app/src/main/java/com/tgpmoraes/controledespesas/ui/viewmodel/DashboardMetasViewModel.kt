@@ -24,8 +24,10 @@ class DashboardMetasViewModel : ViewModel() {
     private val _metas = mutableStateOf<List<MetaResumo>>(emptyList())
     val metas: State<List<MetaResumo>> = _metas
 
-    private var classificacoes: List<Classificacao> = emptyList()
-    private var fontes: List<Fonte> = emptyList()
+    // Null até a primeira resposta do Firestore: sem as fontes, os ciclos
+    // de cartão ficariam vazios e as despesas de cartão seriam descartadas.
+    private var classificacoes: List<Classificacao>? = null
+    private var fontes: List<Fonte>? = null
 
     /**
      * Identifica a carga mais recente. Cada resposta assíncrona confere se
@@ -36,24 +38,41 @@ class DashboardMetasViewModel : ViewModel() {
     private var mesExibido: Pair<Int, Int>? = null
 
     init {
-        repository.buscarClassificacoes { classificacoes = it }
-        repository.buscarFontes { fontes = it }
+        // Listeners: a cada mudança, recalcula o mês selecionado.
+        repository.buscarClassificacoes {
+            classificacoes = it
+            recarregar()
+        }
+        repository.buscarFontes {
+            fontes = it
+            recarregar()
+        }
     }
 
     fun carregarMetasDoMes(ano: Int, mes: Int) {
-        val carga = ++cargaAtual
-
         if (mesExibido != ano to mes) {
             _metas.value = emptyList()
             mesExibido = ano to mes
         }
+        recarregar()
+    }
+
+    /** Calcula o mês selecionado, se fontes e classificações já chegaram. */
+    private fun recarregar() {
+        val carga = ++cargaAtual
+
+        val (ano, mes) = mesExibido ?: return
+        val fontes = fontes ?: return
+        val classificacoes = classificacoes ?: return
 
         val (inicioMes, fimMes) = DateUtils.periodoMes(ano, mes)
 
         val fontesCartao = fontes.filter { it.diaInicioCiclo != null }
 
         if (fontesCartao.isEmpty()) {
-            carregarComPeriodos(carga, ano, mes, inicioMes, fimMes, emptyMap())
+            carregarComPeriodos(
+                carga, ano, mes, fontes, classificacoes, inicioMes, fimMes, emptyMap()
+            )
             return
         }
 
@@ -68,7 +87,9 @@ class DashboardMetasViewModel : ViewModel() {
                 processadas++
 
                 if (processadas == fontesCartao.size) {
-                    carregarComPeriodos(carga, ano, mes, inicioMes, fimMes, ciclosPorFonte)
+                    carregarComPeriodos(
+                        carga, ano, mes, fontes, classificacoes, inicioMes, fimMes, ciclosPorFonte
+                    )
                 }
             }
         }
@@ -78,6 +99,8 @@ class DashboardMetasViewModel : ViewModel() {
         carga: Int,
         ano: Int,
         mes: Int,
+        fontes: List<Fonte>,
+        classificacoes: List<Classificacao>,
         inicioMes: Long,
         fimMes: Long,
         ciclosPorFonte: Map<String, Pair<Long, Long>>
