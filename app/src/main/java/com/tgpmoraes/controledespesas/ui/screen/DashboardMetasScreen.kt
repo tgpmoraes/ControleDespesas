@@ -41,6 +41,7 @@ import java.util.Locale
 @Composable
 fun DashboardMetasScreen(
     onNovaDespesa: () -> Unit,
+    // mes de 1 a 12 (o seletor interno usa 0 a 11)
     onVerLista: (ano: Int, mes: Int, classificacao: String?) -> Unit,
     onVerConsolidado: (ano: Int, mes: Int) -> Unit,
     viewModel: DashboardMetasViewModel = viewModel()
@@ -111,7 +112,7 @@ fun DashboardMetasScreen(
                     onClick = { classificacao ->
                         onVerLista(
                             anoSelecionado,
-                            mesSelecionado,
+                            mesSelecionado + 1, // navegação usa mês 1..12
                             classificacao
                         )
                     }
@@ -133,7 +134,7 @@ fun DashboardMetasScreen(
 
         Button(
             onClick = {
-                onVerLista(anoSelecionado, mesSelecionado, null)
+                onVerLista(anoSelecionado, mesSelecionado + 1, null)
             },
             modifier = Modifier.fillMaxWidth()
         ) {

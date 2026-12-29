@@ -17,7 +17,7 @@ fun AppContent() {
     var classificacaoSelecionada by remember { mutableStateOf<String?>(null) }
 
 
-    // 🗓️ estado global do período selecionado
+    // 🗓️ estado global do período selecionado (mês de 1 a 12 em toda a navegação)
     var mesSelecionado by remember { mutableStateOf(Calendar.getInstance().get(Calendar.MONTH) + 1) }
     var anoSelecionado by remember { mutableStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
 

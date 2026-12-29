@@ -26,12 +26,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.ui.DespesaItem
 import com.tgpmoraes.controledespesas.ui.viewmodel.ListaDespesasViewModel
-import java.util.Calendar
 
 @Composable
 fun ListaDespesasScreen(
     ano: Int,
-    mes: Int,
+    mes: Int, // 1..12
     classificacaoFiltro: String?,
     onEditar: (Despesa) -> Unit,
     onVoltar: () -> Unit,
@@ -40,9 +39,9 @@ fun ListaDespesasScreen(
     val despesas = viewModel.despesas.value
     var despesaParaExcluir by remember { mutableStateOf<Despesa?>(null) }
 
-    val hoje = remember { Calendar.getInstance() }
-    var mesSelecionado by remember { mutableStateOf(hoje.get(Calendar.MONTH)) }
-    var anoSelecionado by remember { mutableStateOf(hoje.get(Calendar.YEAR)) }
+    // Abre no mês recebido (1..12); o seletor usa 0..11.
+    var mesSelecionado by remember { mutableStateOf(mes - 1) }
+    var anoSelecionado by remember { mutableStateOf(ano) }
 
     // 🔄 carrega sempre que mês ou ano mudar
     LaunchedEffect(mesSelecionado, anoSelecionado, classificacaoFiltro) {
