@@ -2,17 +2,20 @@ package com.tgpmoraes.controledespesas.ui.screen
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tgpmoraes.controledespesas.data.model.Classificacao
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.model.Fonte
 import com.tgpmoraes.controledespesas.domain.util.DateUtils
+import com.tgpmoraes.controledespesas.domain.util.ValorUtils
 import com.tgpmoraes.controledespesas.ui.viewmodel.DespesaViewModel
 import java.util.Calendar
 import java.text.SimpleDateFormat
@@ -29,6 +32,10 @@ fun CadastroDespesaScreen(
 
     var descricao by remember { mutableStateOf("") }
     var valor by remember { mutableStateOf("") }
+    // Na edição, se o usuário não mexer no campo, salva o valor original
+    // (sem o arredondamento da exibição com 2 casas).
+    var valorEditado by remember { mutableStateOf(false) }
+    var erroValor by remember { mutableStateOf<String?>(null) }
     var parcelado by remember { mutableStateOf(false) }
     var numeroParcelas by remember { mutableStateOf("1") }
     val hojeMillis = remember {
@@ -51,7 +58,8 @@ fun CadastroDespesaScreen(
     LaunchedEffect(despesaParaEdicao) {
         despesaParaEdicao?.let {
             descricao = it.descricao
-            valor = it.valor.toString()
+            valor = ValorUtils.formatarValor(it.valor)
+            valorEditado = false
             parcelado = it.totalParcelas > 1
             numeroParcelas = it.totalParcelas.toString()
         }
@@ -110,8 +118,16 @@ fun CadastroDespesaScreen(
 
         TextField(
             value = valor,
-            onValueChange = { valor = it },
+            onValueChange = {
+                valor = it
+                valorEditado = true
+                erroValor = null
+            },
             label = { Text("Valor") },
+            isError = erroValor != null,
+            supportingText = erroValor?.let { erro -> { Text(erro) } },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -259,12 +275,21 @@ fun CadastroDespesaScreen(
 
         Button(
             onClick = {
+                val valorLido =
+                    if (despesaParaEdicao != null && !valorEditado) despesaParaEdicao.valor
+                    else ValorUtils.lerValor(valor)
+
+                if (valorLido == null || valorLido <= 0) {
+                    erroValor = "Informe um valor maior que zero (ex.: 10,50)"
+                    return@Button
+                }
+
                 when {
                     despesaParaEdicao != null -> {
                         viewModel.atualizarDespesa(
                             id = despesaParaEdicao.id,
                             descricao = descricao,
-                            valor = valor.toDoubleOrNull() ?: 0.0,
+                            valor = valorLido,
                             classificacao = classificacaoSelecionada,
                             fonte = fonteSelecionada,
                             data = dataSelecionadaMillis
@@ -274,7 +299,7 @@ fun CadastroDespesaScreen(
                     recorrente -> {
                         viewModel.salvarDespesaRecorrente(
                             descricao = descricao,
-                            valor = valor.toDoubleOrNull() ?: 0.0,
+                            valor = valorLido,
                             classificacao = classificacaoSelecionada,
                             fonte = fonteSelecionada,
                             dataBaseMillis = dataSelecionadaMillis
@@ -284,7 +309,7 @@ fun CadastroDespesaScreen(
                     else -> {
                         viewModel.salvarDespesa(
                             descricao = descricao,
-                            valor = valor.toDoubleOrNull() ?: 0.0,
+                            valor = valorLido,
                             parcelas = if (parcelado)
                                 numeroParcelas.toIntOrNull() ?: 1
                             else 1,
