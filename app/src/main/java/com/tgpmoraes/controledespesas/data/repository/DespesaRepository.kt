@@ -117,11 +117,17 @@ class DespesaRepository {
     }
 
 
-    fun excluirDespesa(id: String) {
+    fun excluirDespesa(id: String, onConcluido: (sucesso: Boolean) -> Unit = {}) {
         FirebaseFirestore.getInstance()
             .collection("despesas")
             .document(id)
             .delete()
+            .addOnCompleteListener { tarefa ->
+                if (!tarefa.isSuccessful) {
+                    Log.e("Firestore", "Falha ao excluir despesa $id", tarefa.exception)
+                }
+                onConcluido(tarefa.isSuccessful)
+            }
     }
 
     fun excluirDespesaRecorrente(id: String) {

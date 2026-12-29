@@ -18,9 +18,6 @@ class ListaDespesasViewModel : ViewModel() {
     private val _despesas = mutableStateOf<List<Despesa>>(emptyList())
     val despesas: State<List<Despesa>> = _despesas
 
-    private var inicioAtual: Long = 0L
-    private var fimAtual: Long = 0L
-
     // Null até a primeira resposta do Firestore: sem as fontes, os ciclos
     // de cartão ficariam vazios e as despesas de cartão seriam descartadas.
     private var fontes: List<Fonte>? = null
@@ -102,19 +99,19 @@ class ListaDespesasViewModel : ViewModel() {
     ) {
 
         // 🔍 intervalo mínimo para uma única query
-        inicioAtual = listOf(
+        val inicioBusca = listOf(
             inicioMes,
             ciclosPorFonte.values.minOfOrNull { it.first }
         ).filterNotNull().minOrNull()!!
 
-        fimAtual = listOf(
+        val fimBusca = listOf(
             fimMes,
             ciclosPorFonte.values.maxOfOrNull { it.second }
         ).filterNotNull().maxOrNull()!!
 
         repository.buscarDespesasDoPeriodo(
-            inicio = inicioAtual,
-            fim = fimAtual,
+            inicio = inicioBusca,
+            fim = fimBusca,
             null,
             classificacaoNome = classificacaoFiltro
         ) { despesas ->
@@ -146,11 +143,9 @@ class ListaDespesasViewModel : ViewModel() {
             ?.takeIf { it.isNotBlank() }
             ?.let { repository.excluirDespesaRecorrente(it) }
 
-        repository.excluirDespesa(despesa.id)
-
-        // 🔄 recarrega lista com mesmo período
-        repository.buscarDespesasDoPeriodo(inicioAtual, fimAtual, null) { despesas ->
-            _despesas.value = despesas
+        // 🔄 depois da exclusão, recarrega com o mesmo mês, ciclos e filtro
+        repository.excluirDespesa(despesa.id) {
+            recarregar()
         }
     }
 }
