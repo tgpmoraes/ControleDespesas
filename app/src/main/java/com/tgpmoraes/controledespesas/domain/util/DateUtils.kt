@@ -1,8 +1,38 @@
 package com.tgpmoraes.controledespesas.domain.util
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Calendar
 
 object DateUtils {
+
+    /**
+     * O DatePicker do Material 3 trabalha com meia-noite em UTC. Ler esse
+     * instante no fuso local (UTC-3) cairia às 21h do dia anterior; por
+     * isso a data é lida em UTC e convertida para o início do mesmo dia
+     * no fuso local, que é como as despesas são gravadas.
+     */
+    fun dataDoSeletorParaMillisLocal(
+        millisUtc: Long,
+        fuso: ZoneId = ZoneId.systemDefault()
+    ): Long = Instant.ofEpochMilli(millisUtc)
+        .atZone(ZoneOffset.UTC)
+        .toLocalDate()
+        .atStartOfDay(fuso)
+        .toInstant()
+        .toEpochMilli()
+
+    /** Conversão inversa, para o initialSelectedDateMillis do DatePicker. */
+    fun millisLocalParaDataDoSeletor(
+        millisLocal: Long,
+        fuso: ZoneId = ZoneId.systemDefault()
+    ): Long = Instant.ofEpochMilli(millisLocal)
+        .atZone(fuso)
+        .toLocalDate()
+        .atStartOfDay(ZoneOffset.UTC)
+        .toInstant()
+        .toEpochMilli()
 
     /**
      * Período de um ciclo de cartão usando dois dias diferentes:

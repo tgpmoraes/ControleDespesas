@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tgpmoraes.controledespesas.data.model.Classificacao
 import com.tgpmoraes.controledespesas.data.model.Despesa
 import com.tgpmoraes.controledespesas.data.model.Fonte
+import com.tgpmoraes.controledespesas.domain.util.DateUtils
 import com.tgpmoraes.controledespesas.ui.viewmodel.DespesaViewModel
 import java.util.Calendar
 import java.text.SimpleDateFormat
@@ -227,7 +228,8 @@ fun CadastroDespesaScreen(
         if (showDatePicker) {
 
             val datePickerState = rememberDatePickerState(
-                initialSelectedDateMillis = dataSelecionadaMillis
+                initialSelectedDateMillis =
+                    DateUtils.millisLocalParaDataDoSeletor(dataSelecionadaMillis)
             )
 
             DatePickerDialog(
@@ -235,18 +237,10 @@ fun CadastroDespesaScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            datePickerState.selectedDateMillis?.let { millis ->
-
-                                val cal = Calendar.getInstance()
-                                cal.timeInMillis = millis
-
-                                // 🔹 normaliza para 00:00
-                                cal.set(Calendar.HOUR_OF_DAY, 0)
-                                cal.set(Calendar.MINUTE, 0)
-                                cal.set(Calendar.SECOND, 0)
-                                cal.set(Calendar.MILLISECOND, 0)
-
-                                dataSelecionadaMillis = cal.timeInMillis
+                            datePickerState.selectedDateMillis?.let { millisUtc ->
+                                // 🔹 meia-noite UTC do seletor -> 00:00 local do mesmo dia
+                                dataSelecionadaMillis =
+                                    DateUtils.dataDoSeletorParaMillisLocal(millisUtc)
                             }
 
                             showDatePicker = false
