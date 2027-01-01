@@ -6,6 +6,7 @@ import com.tgpmoraes.controledespesas.data.model.Planejamento
 import com.tgpmoraes.controledespesas.data.model.Receita
 import com.tgpmoraes.controledespesas.data.model.RegistroFechamento
 import com.tgpmoraes.controledespesas.data.model.RendaBase
+import com.tgpmoraes.controledespesas.data.model.Ressarcimento
 import com.tgpmoraes.controledespesas.data.model.TipoClassificacao
 
 /**
@@ -65,6 +66,23 @@ object Conversores {
         "valorTributos" to r.valorTributos,
         "classificacaoTributosId" to r.classificacaoTributosId,
         "criadaEm" to r.criadaEm
+    )
+
+    fun ressarcimento(id: String, d: Map<String, Any?>): Ressarcimento = Ressarcimento(
+        id = id,
+        classificacaoId = d["classificacaoId"] as? String ?: "",
+        descricao = d["descricao"] as? String ?: "",
+        valor = numero(d["valor"]) ?: 0.0,
+        data = (d["data"] as? Number)?.toLong() ?: 0L,
+        criadoEm = (d["criadoEm"] as? Number)?.toLong() ?: 0L
+    )
+
+    fun dadosRessarcimento(r: Ressarcimento): Map<String, Any?> = mapOf(
+        "classificacaoId" to r.classificacaoId,
+        "descricao" to r.descricao,
+        "valor" to r.valor,
+        "data" to r.data,
+        "criadoEm" to r.criadoEm
     )
 
     fun planejamento(d: Map<String, Any?>): Planejamento = Planejamento(

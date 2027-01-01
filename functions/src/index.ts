@@ -13,6 +13,7 @@ import {
   Periodo,
   ReceitaFechamento,
   RegistroFechamento,
+  RessarcimentoFechamento,
   calcularPeriodo,
   calcularPeriodoCiclo,
   compararMes,
@@ -25,8 +26,10 @@ import {
   mesAnterior,
   mesNoFuso,
   planejarFechamento,
+  somarCreditos,
   somarCreditosReceitas,
   somarGastos,
+  somarRessarcimentos,
 } from "./fechamento";
 
 admin.initializeApp();
@@ -305,6 +308,32 @@ async function executarFechamentoMensal(
     JSON.stringify(Array.from(creditos.porClassificacao))
   );
 
+  // Ressarcimentos: mesma janela e mesmo filtro das receitas. Entram no
+  // saldo junto com o crédito das receitas (campo creditoReceitas).
+  const ressarcimentosSnap = await db
+    .collection("ressarcimentos")
+    .where("data", ">=", periodoFallback.inicio - umDia)
+    .where("data", "<", periodoFallback.fim + umDia)
+    .get();
+  const ressarcimentos: RessarcimentoFechamento[] =
+    ressarcimentosSnap.docs.map((doc) => ({
+      id: doc.id,
+      data: doc.data().data,
+      valor: doc.data().valor,
+      classificacaoId: doc.data().classificacaoId,
+    }));
+  const creditosRessarcimentos = somarRessarcimentos(
+    ressarcimentos, {ano, mes}
+  );
+  for (const aviso of creditosRessarcimentos.avisos) logger.warn(aviso);
+  logger.info(
+    `Ressarcimentos no mês: ${ressarcimentosSnap.size} | por classificação: ` +
+    JSON.stringify(Array.from(creditosRessarcimentos.porClassificacao))
+  );
+  const creditosDoMes = somarCreditos(
+    creditos.porClassificacao, creditosRessarcimentos.porClassificacao
+  );
+
   const anterior = mesAnterior({ano, mes});
 
   const plano = await db.runTransaction(async (t) => {
@@ -340,7 +369,7 @@ async function executarFechamentoMensal(
       registros: registrosSnap.docs.map(lerRegistro),
       existeAlgumRegistro: !algumSnap.empty,
       gastos,
-      creditosReceitas: creditos.porClassificacao,
+      creditosReceitas: creditosDoMes,
     });
 
     for (const registro of resultado.registros) {

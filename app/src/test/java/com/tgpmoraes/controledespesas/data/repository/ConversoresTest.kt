@@ -11,6 +11,27 @@ import org.junit.Test
 class ConversoresTest {
 
     @Test
+    fun ressarcimentoIdaEVolta() {
+        val dados = mapOf(
+            "classificacaoId" to "lu", "descricao" to "Pix", "valor" to 543L,
+            "data" to 1798783200000L, "criadoEm" to 1798790000000L
+        )
+        val r = Conversores.ressarcimento("r1", dados)
+        assertEquals("r1", r.id)
+        assertEquals("lu", r.classificacaoId)
+        assertEquals(543.0, r.valor, 0.0)
+        assertEquals(1798783200000L, r.data)
+        assertEquals(dados.mapValues { (k, v) -> if (k == "valor") 543.0 else v }, Conversores.dadosRessarcimento(r))
+    }
+
+    @Test
+    fun tipoRessarcivel() {
+        val c = Conversores.classificacao("lu", mapOf("nome" to "Luzinete", "tipo" to "ressarcivel"))
+        assertEquals(TipoClassificacao.RESSARCIVEL, c.tipo)
+        assertEquals("ressarcivel", Conversores.dadosPlanejamentoClassificacao(c)["tipo"])
+    }
+
+    @Test
     fun classificacaoAntigaFicaADefinirSemAjustes() {
         val c = Conversores.classificacao("a", mapOf("nome" to "Mercado", "metaMensal" to 500L))
         assertEquals(500.0, c.metaMensal, 0.0)

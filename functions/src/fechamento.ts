@@ -12,7 +12,9 @@
  *
  * metaCreditada é a meta vigente em M+1 (veja metaVigente) e se refere ao
  * mês M+1. creditoReceitas(M) é a soma de valorTributos das receitas de M
- * cuja classificacaoTributosId é a classificação (a provisão de tributos).
+ * cuja classificacaoTributosId é a classificação (a provisão de tributos),
+ * mais os ressarcimentos de M lançados na classificação (tipo
+ * "ressarcivel": gasto feito por outra pessoa e devolvido depois).
  * O saldoFinal de M é o saldoInicial de M+1.
  *
  * Durante o mês, o disponível no app é conta_corrente.saldo mais o
@@ -389,6 +391,67 @@ export function somarCreditosReceitas(
     porClassificacao.set(id, arredondar(total));
   }
   return {porClassificacao, avisos};
+}
+
+/** Ressarcimento como lido do Firestore (coleção "ressarcimentos"). */
+export interface RessarcimentoFechamento {
+  id: string;
+  data: unknown;
+  valor: unknown;
+  classificacaoId: unknown;
+}
+
+/**
+ * Soma, por classificação, o valor dos ressarcimentos cuja data cai no
+ * mês civil informado (no fuso de Brasília). O ressarcimento devolve à
+ * classificação o que foi gasto em nome de outra pessoa; ele entra no
+ * fechamento junto com o crédito das receitas (campo creditoReceitas).
+ * @param {RessarcimentoFechamento[]} ressarcimentos - Ressarcimentos de um
+ *   intervalo que contém o mês (os de fora são ignorados)
+ * @param {MesAno} mes - Mês do fechamento
+ * @param {string} fuso - Fuso IANA
+ * @return {CreditosReceitas} Créditos por classificação e avisos
+ */
+export function somarRessarcimentos(
+  ressarcimentos: RessarcimentoFechamento[],
+  mes: MesAno,
+  fuso: string = FUSO_PADRAO
+): CreditosReceitas {
+  const r = somarCreditosReceitas(
+    ressarcimentos.map((x) => ({
+      id: x.id,
+      data: x.data,
+      valorTributos: x.valor,
+      classificacaoTributosId: x.classificacaoId,
+    })),
+    mes,
+    fuso
+  );
+  return {
+    porClassificacao: r.porClassificacao,
+    avisos: r.avisos.map((a) => a
+      .replace(/^Receita /, "Ressarcimento ")
+      .replace("com tributos e sem classificacaoTributosId",
+        "sem classificacaoId")
+      .replace("valorTributos inválido", "valor inválido")),
+  };
+}
+
+/**
+ * Soma dois mapas de crédito por classificação, arredondando em centavos.
+ * @param {Map<string, number>} a - Primeiro mapa
+ * @param {Map<string, number>} b - Segundo mapa
+ * @return {Map<string, number>} Soma por classificação
+ */
+export function somarCreditos(
+  a: Map<string, number>,
+  b: Map<string, number>
+): Map<string, number> {
+  const total = new Map(a);
+  for (const [id, valor] of b) {
+    total.set(id, arredondar((total.get(id) ?? 0) + valor));
+  }
+  return total;
 }
 
 // ---------------------------------------------------------------------

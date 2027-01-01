@@ -20,9 +20,11 @@ private val formatoData = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 fun MetaCard(
     meta: MetaResumo,
     detalhe: DetalheMeta? = null,
+    onRessarcir: (MetaResumo) -> Unit = {},
     onClick: (MetaResumo) -> Unit
 ) {
     val provisao = meta.classificacaoId != null && meta.tipo == TipoClassificacao.PROVISAO
+    val ressarcivel = meta.classificacaoId != null && meta.tipo == TipoClassificacao.RESSARCIVEL
 
     // A cor depende só de estar estourado (restante < 0), não do
     // percentual: com disponível zero ou negativo não há percentual.
@@ -56,7 +58,34 @@ fun MetaCard(
                 }
             }
 
-            if (provisao) {
+            if (ressarcivel) {
+                // Ressarcível: o que importa é quanto falta receber.
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        meta.aReceber > 0 -> "A receber ${formatarMoeda(meta.aReceber)}"
+                        meta.restante > 0 -> "Recebido a mais ${formatarMoeda(meta.restante)}"
+                        else -> "Quitado"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (meta.aReceber > 0) MaterialTheme.colorScheme.tertiary
+                    else MaterialTheme.colorScheme.onSurface
+                )
+                val ressarcidoNoMes = detalhe?.ressarcimentos.orEmpty().sumOf { it.valor }
+                Text(
+                    text = "Gasto no mês ${formatarMoeda(meta.totalGasto)}" +
+                        (if (ressarcidoNoMes > 0) " · ressarcido ${formatarMoeda(ressarcidoNoMes)}" else ""),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (detalhe?.podeRessarcir == true) {
+                    TextButton(
+                        onClick = { onRessarcir(meta) },
+                        contentPadding = PaddingValues(horizontal = 0.dp)
+                    ) {
+                        Text(if (ressarcidoNoMes > 0) "Ressarcimentos" else "Registrar ressarcimento")
+                    }
+                }
+            } else if (provisao) {
                 // Provisão: o que importa é o saldo guardado, não o percentual gasto.
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(

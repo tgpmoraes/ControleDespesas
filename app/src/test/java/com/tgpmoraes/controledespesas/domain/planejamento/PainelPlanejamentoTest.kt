@@ -11,6 +11,7 @@ import com.tgpmoraes.controledespesas.data.model.RegistroFechamento
 import com.tgpmoraes.controledespesas.data.model.RendaBase
 import com.tgpmoraes.controledespesas.data.model.TipoClassificacao.FIXO
 import com.tgpmoraes.controledespesas.data.model.TipoClassificacao.PROVISAO
+import com.tgpmoraes.controledespesas.data.model.TipoClassificacao.RESSARCIVEL
 import com.tgpmoraes.controledespesas.data.model.TipoClassificacao.VARIAVEL
 import com.tgpmoraes.controledespesas.domain.ciclos.HistoricoCiclos
 import com.tgpmoraes.controledespesas.domain.util.MesRef
@@ -33,6 +34,7 @@ class PainelPlanejamentoTest {
     private val lazer = Classificacao(id = "laz", nome = "Lazer", metaMensal = 500.0) // a definir
     private val tributos = Classificacao(id = "tri", nome = "Tributos", metaMensal = 100.0, tipo = PROVISAO)
     private val ipva = Classificacao(id = "ipv", nome = "IPVA", metaMensal = 200.0, tipo = PROVISAO)
+    private val terceiros = Classificacao(id = "ter", nome = "Terceiros", metaMensal = 0.0, tipo = RESSARCIVEL)
 
     private fun s(c: Classificacao, gasto: Double, disponivel: Double = c.metaMensal) =
         SituacaoClassificacao(c, c.metaMensal, gasto, disponivel)
@@ -237,6 +239,29 @@ class PainelPlanejamentoTest {
         assertEquals(0.0, p.saldos[1].second, 0.0)
         assertNull(p.primeiroNegativo)
         assertEquals(12, projecao.meses.size)
+    }
+
+    @Test
+    fun ressarcivelFicaForaDoLivreEDaSobra() {
+        // Gastou 543 e ainda não foi ressarcido (disponível 0).
+        val r = PainelPlanejamento.calcularLivre(10000.0, listOf(s(terceiros, 543.0, 0.0), s(mercado, 100.0)), 0.0)
+        assertEquals(9900.0, r.livre, 0.0)
+        assertEquals(8500.0, r.sobraPrevista, 0.0)
+        assertTrue(r.composicaoLivre.none { it.descricao.startsWith("Terceiros") })
+    }
+
+    @Test
+    fun ressarcivelNaoComprometeOsProximosMeses() {
+        val lancamentos = listOf(Lancamento("ter", MesRef(2027, 2), 300.0, recorrente = false))
+        val projecao = PainelPlanejamento.projetar(
+            MesRef(2027, 1), 5000.0, listOf(terceiros), lancamentos,
+            reservadoAtual = emptyMap(), creditoEstimado = emptyMap()
+        )
+        val fev = projecao.meses.first { it.mes == MesRef(2027, 2) }
+        assertEquals(0.0, fev.linhas.single().comprometido, 0.0)
+        assertEquals(300.0, fev.linhas.single().lancado, 0.0)
+        assertEquals(5000.0, fev.sobra, 0.0)
+        assertTrue(projecao.provisoes.isEmpty())
     }
 
     @Test

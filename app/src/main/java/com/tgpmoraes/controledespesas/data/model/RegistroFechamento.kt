@@ -4,7 +4,8 @@ package com.tgpmoraes.controledespesas.data.model
  * Documento de "fechamentos" (gravado só pelas Cloud Functions). Veja a
  * convenção do saldo em functions/src/fechamento.ts:
  * saldoFinal = saldoInicial - gasto + creditoReceitas + metaCreditada,
- * em que metaCreditada é a meta do mês seguinte.
+ * em que metaCreditada é a meta do mês seguinte e creditoReceitas soma os
+ * tributos das receitas e os ressarcimentos do mês.
  */
 data class RegistroFechamento(
     val classificacaoId: String = "",

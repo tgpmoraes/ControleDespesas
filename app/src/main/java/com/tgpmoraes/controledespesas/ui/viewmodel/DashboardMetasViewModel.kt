@@ -11,12 +11,14 @@ import com.tgpmoraes.controledespesas.data.model.MetaResumo
 import com.tgpmoraes.controledespesas.data.model.Planejamento
 import com.tgpmoraes.controledespesas.data.model.Receita
 import com.tgpmoraes.controledespesas.data.model.RegistroFechamento
+import com.tgpmoraes.controledespesas.data.model.Ressarcimento
 import com.tgpmoraes.controledespesas.data.model.TipoClassificacao
 import com.tgpmoraes.controledespesas.data.repository.CicloFonteRepository
 import com.tgpmoraes.controledespesas.data.repository.ContaCorrenteRepository
 import com.tgpmoraes.controledespesas.data.repository.DespesaRepository
 import com.tgpmoraes.controledespesas.data.repository.PlanejamentoRepository
 import com.tgpmoraes.controledespesas.data.repository.ReceitaRepository
+import com.tgpmoraes.controledespesas.data.repository.RessarcimentoRepository
 import com.tgpmoraes.controledespesas.domain.ciclos.HistoricoCiclos
 import com.tgpmoraes.controledespesas.domain.ciclos.PeriodosDoMes
 import com.tgpmoraes.controledespesas.domain.metas.PainelMetas
@@ -48,7 +50,11 @@ data class PainelMes(
 data class DetalheMeta(
     val ritmo: RitmoClassificacao? = null,
     val proximoPagamento: Despesa? = null,
-    val reverMeta: Boolean = false
+    val reverMeta: Boolean = false,
+    /** Ressarcíveis no mês atual: os ressarcimentos lançados no mês. */
+    val ressarcimentos: List<Ressarcimento> = emptyList(),
+    /** True quando dá para lançar ressarcimento (ressarcível, mês atual). */
+    val podeRessarcir: Boolean = false
 )
 
 class DashboardMetasViewModel : ViewModel() {
@@ -57,6 +63,11 @@ class DashboardMetasViewModel : ViewModel() {
     private val contaCorrenteRepository = ContaCorrenteRepository()
     private val cicloFonteRepository = CicloFonteRepository()
     private val receitaRepository = ReceitaRepository()
+    private val ressarcimentoRepository = RessarcimentoRepository()
+
+    /** Mensagem de erro ao lançar ou excluir um ressarcimento, ou null. */
+    private val _erroRessarcimento = mutableStateOf<String?>(null)
+    val erroRessarcimento: State<String?> = _erroRessarcimento
 
     private val _metas = mutableStateOf<List<MetaResumo>>(emptyList())
     val metas: State<List<MetaResumo>> = _metas
@@ -111,6 +122,35 @@ class DashboardMetasViewModel : ViewModel() {
             _detalhes.value = emptyMap()
             mesExibido = ano to mes
         }
+        recarregar()
+    }
+
+    /**
+     * Lança um ressarcimento com a data de hoje. Ele entra no disponível
+     * do mês atual e no fechamento deste mês.
+     */
+    fun registrarRessarcimento(classificacaoId: String, valor: Double, descricao: String) {
+        val agora = System.currentTimeMillis()
+        val r = Ressarcimento(
+            classificacaoId = classificacaoId,
+            descricao = descricao.trim(),
+            valor = Math.round(valor * 100) / 100.0,
+            data = DateUtils.inicioDoDia(LocalDate.now()),
+            criadoEm = agora
+        )
+        ressarcimentoRepository.criar(r) { erro -> aposGravarRessarcimento(erro, "lançar") }
+    }
+
+    fun excluirRessarcimento(id: String) {
+        ressarcimentoRepository.excluir(id) { erro -> aposGravarRessarcimento(erro, "excluir") }
+    }
+
+    fun limparErroRessarcimento() {
+        _erroRessarcimento.value = null
+    }
+
+    private fun aposGravarRessarcimento(erro: Exception?, acao: String) {
+        _erroRessarcimento.value = erro?.let { "Não foi possível $acao o ressarcimento: ${it.message}" }
         recarregar()
     }
 
@@ -187,13 +227,14 @@ class DashboardMetasViewModel : ViewModel() {
         var registros: List<RegistroFechamento> = emptyList()
         var futuras: List<Despesa> = emptyList()
         var recorrentes: List<DespesaRecorrente> = emptyList()
+        var ressarcimentos: List<Ressarcimento> = emptyList()
 
-        var pendentes = 5
+        var pendentes = 6
         fun concluir() {
             if (--pendentes > 0 || carga != cargaAtual) return
             montarMesAtual(
                 mes, hoje, classificacoes, fontes, historico, doMes,
-                plano, inicioControle, saldos, receitas, registros, futuras, recorrentes
+                plano, inicioControle, saldos, receitas, registros, futuras, recorrentes, ressarcimentos
             )
         }
 
@@ -203,6 +244,7 @@ class DashboardMetasViewModel : ViewModel() {
         val inicioReceitas = inicioControle?.takeIf { it < mes }
             ?.let { DateUtils.periodoMes(it.ano, it.mes).first } ?: inicioAtual
         receitaRepository.buscarDoPeriodo(inicioReceitas, fimAtual) { receitas = it; concluir() }
+        ressarcimentoRepository.buscarDoPeriodo(inicioAtual, fimAtual) { ressarcimentos = it; concluir() }
 
         contaCorrenteRepository.buscarRegistrosDesde(mes.ano - 1) { registros = it; concluir() }
 
@@ -228,14 +270,23 @@ class DashboardMetasViewModel : ViewModel() {
         receitas: List<Receita>,
         registros: List<RegistroFechamento>,
         futuras: List<Despesa>,
-        recorrentes: List<DespesaRecorrente>
+        recorrentes: List<DespesaRecorrente>,
+        ressarcimentos: List<Ressarcimento>
     ) {
-        // Crédito das receitas do mês em aberto: ainda não está no saldo.
+        // Crédito das receitas e ressarcimentos do mês em aberto: ainda não
+        // estão no saldo (o fechamento soma os dois em creditoReceitas).
         val receitasDoMes = receitas.filter { MesRef.deMillis(it.data) == mes }
-        val creditos = receitasDoMes
-            .filter { it.classificacaoTributosId != null }
-            .groupBy { it.classificacaoTributosId!! }
-            .mapValues { (_, lista) -> lista.sumOf { it.valorTributos } }
+        val ressarcimentosDoMes = ressarcimentos.filter { MesRef.deMillis(it.data) == mes }
+        val creditos = (
+            receitasDoMes
+                .filter { it.classificacaoTributosId != null }
+                .map { it.classificacaoTributosId!! to it.valorTributos } +
+                ressarcimentosDoMes.map { it.classificacaoId to it.valor }
+            )
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, valores) -> Math.round(valores.sum() * 100) / 100.0 }
+        val ressarcimentosPor = ressarcimentosDoMes.groupBy { it.classificacaoId }
+        fun podeRessarcir(c: Classificacao) = c.tipoEfetivo == TipoClassificacao.RESSARCIVEL
 
         val metas = PainelMetas.montarMetas(classificacoes, doMes, mes) {
             PainelMetas.escolherDisponivel(TipoMes.ATUAL, it, saldos[it.id], null, mes, creditos[it.id] ?: 0.0)
@@ -252,7 +303,9 @@ class DashboardMetasViewModel : ViewModel() {
                 c.id to DetalheMeta(
                     proximoPagamento = if (c.tipo == TipoClassificacao.PROVISAO)
                         PainelPlanejamento.proximoPagamento(futuras, c.id, agora) else null,
-                    reverMeta = PainelPlanejamento.precisaRever(c, mes)
+                    reverMeta = PainelPlanejamento.precisaRever(c, mes),
+                    ressarcimentos = ressarcimentosPor[c.id].orEmpty(),
+                    podeRessarcir = podeRessarcir(c)
                 )
             }
             return
@@ -297,7 +350,9 @@ class DashboardMetasViewModel : ViewModel() {
                 ritmo = ritmo?.porClassificacao?.get(c.id),
                 proximoPagamento = if (c.tipoEfetivo == TipoClassificacao.PROVISAO)
                     PainelPlanejamento.proximoPagamento(futuras, c.id, agora) else null,
-                reverMeta = PainelPlanejamento.precisaRever(c, mes)
+                reverMeta = PainelPlanejamento.precisaRever(c, mes),
+                ressarcimentos = ressarcimentosPor[c.id].orEmpty(),
+                podeRessarcir = podeRessarcir(c)
             )
         }
     }

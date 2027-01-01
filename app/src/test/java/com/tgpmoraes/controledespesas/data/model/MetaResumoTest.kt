@@ -16,6 +16,16 @@ class MetaResumoTest {
     )
 
     @Test
+    fun aReceberDoRessarcivel() {
+        // Saldo -250 (não ressarcido no mês anterior) e 100 gastos no mês.
+        assertEquals(350.0, meta(saldo = -250.0, gasto = 100.0).aReceber, 0.0)
+        // Ressarcido por completo: nada a receber.
+        assertEquals(0.0, meta(saldo = 300.0, gasto = 300.0).aReceber, 0.0)
+        // Recebido a mais: também nada a receber.
+        assertEquals(0.0, meta(saldo = 400.0, gasto = 300.0).aReceber, 0.0)
+    }
+
+    @Test
     fun saldoPositivoSemGasto() {
         val m = meta(saldo = 500.0, gasto = 0.0)
         assertEquals(500.0, m.restante, 0.0)

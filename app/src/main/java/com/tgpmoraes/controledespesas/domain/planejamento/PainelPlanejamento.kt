@@ -121,6 +121,8 @@ object PainelPlanejamento {
      *       - soma, nas provisões, do que foi pago além da reserva
      *       - gasto nos variáveis e sem classificação
      *
+     * Ressarcíveis ficam fora: o gasto é devolvido depois.
+     *
      * A sobra prevista troca o gasto de cada variável por max(meta, gasto).
      */
     fun calcularLivre(
@@ -154,6 +156,8 @@ object PainelPlanejamento {
                     livre += LinhaConta("$nome ($rotulo: gasto)", -s.gasto)
                     sobra += LinhaConta("$nome ($rotulo: maior entre meta e gasto)", -max(s.meta, s.gasto))
                 }
+                // O gasto volta com o ressarcimento: não entra no livre.
+                TipoClassificacao.RESSARCIVEL -> Unit
             }
         }
         if (gastoSemClassificacao != 0.0) {
@@ -306,7 +310,11 @@ object PainelPlanejamento {
             val linhas = classificacoes.map { c ->
                 val meta = c.metaVigente(m)
                 val lancado = centavos(lancadoPor[c.id to m] ?: 0.0)
-                val comprometido = if (c.tipoEfetivo == TipoClassificacao.PROVISAO) meta else max(meta, lancado)
+                val comprometido = when (c.tipoEfetivo) {
+                    TipoClassificacao.PROVISAO -> meta
+                    TipoClassificacao.RESSARCIVEL -> 0.0
+                    else -> max(meta, lancado)
+                }
                 LinhaProjecao(c.id, c.nome, c.tipoEfetivo, meta, lancado, comprometido)
             }.toMutableList()
             val semClassificacao = centavos(lancadoPor[null to m] ?: 0.0)

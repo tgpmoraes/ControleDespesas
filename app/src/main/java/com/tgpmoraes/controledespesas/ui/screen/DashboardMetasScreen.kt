@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -28,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,16 +41,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tgpmoraes.controledespesas.data.model.MetaResumo
 import com.tgpmoraes.controledespesas.data.model.TipoClassificacao
 import com.tgpmoraes.controledespesas.domain.metas.FiltroClassificacao
 import com.tgpmoraes.controledespesas.domain.planejamento.LinhaConta
 import com.tgpmoraes.controledespesas.domain.planejamento.MesProjetado
+import com.tgpmoraes.controledespesas.domain.util.DateUtils
+import com.tgpmoraes.controledespesas.domain.util.ValorUtils
 import com.tgpmoraes.controledespesas.domain.util.ValorUtils.formatarMoeda
 import com.tgpmoraes.controledespesas.ui.components.MetaCard
+import com.tgpmoraes.controledespesas.ui.components.TextoErro
+import com.tgpmoraes.controledespesas.ui.viewmodel.DetalheMeta
 import com.tgpmoraes.controledespesas.ui.viewmodel.DashboardMetasViewModel
 import com.tgpmoraes.controledespesas.ui.viewmodel.PainelMes
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
 
 @Composable
@@ -67,6 +76,8 @@ fun DashboardMetasScreen(
     val painel by viewModel.painel
     val detalhes by viewModel.detalhes
     val semPlanejamento by viewModel.semPlanejamento
+    val erroRessarcimento by viewModel.erroRessarcimento
+    var ressarcindoId by remember { mutableStateOf<String?>(null) }
 
     val hoje = remember { Calendar.getInstance() }
     var mesSelecionado by remember { mutableStateOf(hoje.get(Calendar.MONTH)) }
@@ -164,6 +175,7 @@ fun DashboardMetasScreen(
                 MetaCard(
                     meta = meta,
                     detalhe = meta.classificacaoId?.let { detalhes[it] },
+                    onRessarcir = { ressarcindoId = it.classificacaoId },
                     onClick = { clicada ->
                         onVerLista(
                             anoSelecionado,
@@ -175,6 +187,23 @@ fun DashboardMetasScreen(
                 )
             }
 
+        }
+
+        // Relido da lista a cada recomposição, para refletir o que foi lançado.
+        ressarcindoId?.let { id ->
+            metas.find { it.classificacaoId == id }?.let { meta ->
+                DialogoRessarcimento(
+                    meta = meta,
+                    detalhe = detalhes[id],
+                    erro = erroRessarcimento,
+                    onRegistrar = { valor, descricao -> viewModel.registrarRessarcimento(id, valor, descricao) },
+                    onExcluir = { viewModel.excluirRessarcimento(it) },
+                    onFechar = {
+                        viewModel.limparErroRessarcimento()
+                        ressarcindoId = null
+                    }
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -453,5 +482,100 @@ private fun DialogoProximos(p: PainelMes, onFechar: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onFechar) { Text("Fechar") } }
+    )
+}
+
+private val formatoDataCurta = DateTimeFormatter.ofPattern("dd/MM")
+
+/**
+ * Lança e lista os ressarcimentos do mês atual de uma classificação
+ * ressarcível. O valor vem preenchido com o que falta receber.
+ */
+@Composable
+private fun DialogoRessarcimento(
+    meta: MetaResumo,
+    detalhe: DetalheMeta?,
+    erro: String?,
+    onRegistrar: (valor: Double, descricao: String) -> Unit,
+    onExcluir: (id: String) -> Unit,
+    onFechar: () -> Unit
+) {
+    var valorTexto by remember(meta.aReceber) {
+        mutableStateOf(if (meta.aReceber > 0) ValorUtils.formatarValor(meta.aReceber) else "")
+    }
+    var descricao by remember(meta.aReceber) { mutableStateOf("") }
+    var valorInvalido by remember { mutableStateOf(false) }
+    var excluindo by remember { mutableStateOf<String?>(null) }
+    val lancados = detalhe?.ressarcimentos.orEmpty()
+
+    AlertDialog(
+        onDismissRequest = onFechar,
+        title = { Text("Ressarcimento: ${meta.classificacaoNome}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (meta.aReceber > 0) "Falta receber ${formatarMoeda(meta.aReceber)}." else "Nada a receber.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = valorTexto,
+                    onValueChange = { valorTexto = it; valorInvalido = false },
+                    label = { Text("Valor recebido") },
+                    isError = valorInvalido,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (valorInvalido) TextoErro("Informe um valor maior que zero.")
+                OutlinedTextField(
+                    value = descricao,
+                    onValueChange = { descricao = it },
+                    label = { Text("Descrição (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Entra com a data de hoje e é somado ao saldo no fechamento deste mês.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                erro?.let { TextoErro(it) }
+
+                if (lancados.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Lançados neste mês", style = MaterialTheme.typography.titleSmall)
+                    lancados.forEach { r ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                DateUtils.dataLocal(r.data).format(formatoDataCurta) + " " +
+                                    formatarMoeda(r.valor) +
+                                    (r.descricao.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (excluindo == r.id) {
+                                TextButton(onClick = { excluindo = null; onExcluir(r.id) }) {
+                                    Text("Confirmar", color = MaterialTheme.colorScheme.error)
+                                }
+                            } else {
+                                TextButton(onClick = { excluindo = r.id }) { Text("Excluir") }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val valor = ValorUtils.lerValor(valorTexto)
+                if (valor == null) {
+                    valorInvalido = true
+                } else {
+                    onRegistrar(valor, descricao)
+                    valorTexto = ""
+                    descricao = ""
+                }
+            }) { Text("Registrar") }
+        },
+        dismissButton = { TextButton(onClick = onFechar) { Text("Fechar") } }
     )
 }

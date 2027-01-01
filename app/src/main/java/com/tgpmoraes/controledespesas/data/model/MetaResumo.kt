@@ -39,6 +39,13 @@ data class MetaResumo(
         get() = restante
 
     /**
+     * Ressarcível: quanto falta receber (gasto ainda não devolvido, somado
+     * ao que vem de meses anteriores). Zero quando está quitado.
+     */
+    val aReceber: Double
+        get() = if (restante < 0) -restante else 0.0
+
+    /**
      * Fração gasta do disponível (1.0 = 100%). Null quando o disponível é
      * zero ou negativo, caso em que o percentual não tem significado.
      */

@@ -9,7 +9,14 @@ enum class TipoClassificacao(val valor: String, val rotulo: String) {
     VARIAVEL("variavel", "Variável"),
 
     /** Reserva para um pagamento futuro (ex.: tributos, IPVA). */
-    PROVISAO("provisao", "Provisão");
+    PROVISAO("provisao", "Provisão"),
+
+    /**
+     * Gasto feito em nome de outra pessoa e devolvido depois (ex.: compras
+     * da Luzinete). Não entra no livre nem nos próximos meses; o cartão
+     * mostra quanto falta receber, e o ressarcimento lançado zera o saldo.
+     */
+    RESSARCIVEL("ressarcivel", "Ressarcível");
 
     companion object {
         /** Lê o campo "tipo" do Firestore; ausente ou inválido = null. */

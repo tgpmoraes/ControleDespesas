@@ -17,8 +17,10 @@ import {
   mesNoFuso,
   metaVigente,
   planejarFechamento,
+  somarCreditos,
   somarCreditosReceitas,
   somarGastos,
+  somarRessarcimentos,
 } from "../src/fechamento";
 
 // ---------------------------------------------------------------------
@@ -651,6 +653,55 @@ describe("crédito de receitas", () => {
       ["T", 100.3], ["U", 7],
     ]);
     assert.equal(creditos.avisos.length, 0);
+  });
+});
+
+describe("ressarcimentos", () => {
+  test("soma por classificação só os do mês em Brasília, com avisos", () => {
+    const r = somarRessarcimentos([
+      {id: "a", data: emBrasilia(2027, 1, 31, 0), valor: 300.1,
+        classificacaoId: "L"},
+      {id: "b", data: emBrasilia(2027, 1, 2, 0), valor: 0.2,
+        classificacaoId: "L"},
+      {id: "c", data: emBrasilia(2027, 2, 1, 0), valor: 999,
+        classificacaoId: "L"},
+      {id: "d", data: emBrasilia(2027, 1, 5, 0), valor: 10,
+        classificacaoId: null},
+      {id: "e", data: emBrasilia(2027, 1, 5, 0), valor: "x",
+        classificacaoId: "L"},
+    ], {ano: 2027, mes: 1});
+
+    assert.deepEqual(Array.from(r.porClassificacao), [["L", 300.3]]);
+    assert.equal(r.avisos.length, 2);
+    assert.ok(r.avisos[0].startsWith("Ressarcimento d sem classificacaoId"));
+    assert.ok(r.avisos[1].startsWith("Ressarcimento e com valor inválido"));
+  });
+
+  test("somados ao crédito das receitas por classificação", () => {
+    const total = somarCreditos(
+      new Map([["T", 100.1], ["L", 1]]),
+      new Map([["L", 0.2], ["X", 5]])
+    );
+    assert.deepEqual(Array.from(total), [["T", 100.1], ["L", 1.2], ["X", 5]]);
+  });
+
+  test("gasto ressarcido no mês zera o saldo da classificação", () => {
+    // L: meta 0, saldo 0; gastou 543 e foi ressarcida em 543.
+    const estado = estadoInicial({L: 0}, {L: 0});
+    fechar(estado, 2027, 1, emBrasilia(2027, 2, 1, 3, 30),
+      gastos({L: 543}), {L: 543});
+    assert.equal(registro(estado, "L", 2027, 1)?.creditoReceitas, 543);
+    assert.equal(saldo(estado, "L"), 0);
+  });
+
+  test("ressarcido no mês seguinte: negativo em M, zera em M+1", () => {
+    const estado = estadoInicial({L: 0}, {L: 0});
+    fechar(estado, 2027, 1, emBrasilia(2027, 2, 1, 3, 30),
+      gastos({L: 250}));
+    assert.equal(saldo(estado, "L"), -250);
+    fechar(estado, 2027, 2, emBrasilia(2027, 3, 1, 3, 30),
+      gastos({L: 0}), {L: 250});
+    assert.equal(saldo(estado, "L"), 0);
   });
 });
 
