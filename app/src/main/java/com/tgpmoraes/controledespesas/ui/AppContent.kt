@@ -28,9 +28,15 @@ fun AppContent() {
     var fonteSelecionadaId by remember { mutableStateOf<String?>(null) }
     var diaInicioCicloSelecionado by remember { mutableStateOf<Int?>(null) }
 
+    // Tela para onde o cadastro volta (a que abriu a edição).
+    var origemCadastro by remember { mutableStateOf("dashboard") }
+
     when (telaAtual) {
         "dashboard" -> DashboardMetasScreen(
-            onNovaDespesa = { telaAtual = "cadastro" },
+            onNovaDespesa = {
+                origemCadastro = "dashboard"
+                telaAtual = "cadastro"
+            },
             onVerLista = { ano, mes, filtro ->
                 anoSelecionado = ano
                 mesSelecionado = mes
@@ -65,7 +71,7 @@ fun AppContent() {
             despesaParaEdicao = despesaSelecionada,
             onVoltar = {
                 despesaSelecionada = null
-                telaAtual = "dashboard"
+                telaAtual = origemCadastro
             }
         )
         "lista" -> ListaDespesasScreen(
@@ -74,6 +80,7 @@ fun AppContent() {
             filtro = filtroSelecionado,
             onEditar = { despesa ->
                 despesaSelecionada = despesa
+                origemCadastro = "lista"
                 telaAtual = "cadastro"
             },
             onVoltar = {
@@ -99,6 +106,11 @@ fun AppContent() {
             ano = anoSelecionado,
             mes = mesSelecionado,
             fonteId = fonteSelecionadaId,
+            onEditar = { despesa ->
+                despesaSelecionada = despesa
+                origemCadastro = "listaFonte"
+                telaAtual = "cadastro"
+            },
             onVoltar = {
                 telaAtual = "consolidado"
             }

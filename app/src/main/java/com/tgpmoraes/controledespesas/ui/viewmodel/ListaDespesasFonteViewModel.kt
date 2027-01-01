@@ -21,6 +21,19 @@ class ListaDespesasFonteViewModel : ViewModel() {
     private val _despesas = MutableStateFlow<List<Despesa>>(emptyList())
     val despesas: StateFlow<List<Despesa>> = _despesas
 
+    /** Nome atual de cada classificação, por id (a despesa guarda só uma cópia do nome). */
+    private val _nomesClassificacao = MutableStateFlow<Map<String, String>>(emptyMap())
+    val nomesClassificacao: StateFlow<Map<String, String>> = _nomesClassificacao
+
+    private val _nomeFonte = MutableStateFlow<String?>(null)
+    val nomeFonte: StateFlow<String?> = _nomeFonte
+
+    init {
+        repository.buscarClassificacoes { lista ->
+            _nomesClassificacao.value = lista.associate { it.id to it.nome }
+        }
+    }
+
     fun carregarDespesas(
         ano: Int,
         mes: Int,
@@ -33,6 +46,7 @@ class ListaDespesasFonteViewModel : ViewModel() {
         fonteRepository.buscarFontePorId(fonteId) { fonte ->
 
             Log.d("DEBUG_LISTA_FONTE", "Fonte encontrada: ${fonte?.nome}")
+            _nomeFonte.value = fonte?.nome
             Log.d("DEBUG_LISTA_FONTE", "DiaInicioCiclo: ${fonte?.diaInicioCiclo}")
 
             if (fonte == null || fonte.diaInicioCiclo == null) {
@@ -60,7 +74,7 @@ class ListaDespesasFonteViewModel : ViewModel() {
             fonteId
         ) { lista ->
             Log.d("DEBUG_LISTA_FONTE", "Quantidade retornada: ${lista.size}")
-            _despesas.value = lista
+            _despesas.value = lista.sortedByDescending { it.data }
         }
     }
 }
